@@ -1,0 +1,2023 @@
+namespace terminal_blood
+
+const FONT_PT: f32 = 16.0
+const MIN_FONT_PT: f32 = 9.0
+const MAX_FONT_PT: f32 = 36.0
+const REG_FACE_SLOT: u8 = ui.FACE_USER + 3u8
+const DEFAULT_COLS: u64 = 100u64
+const DEFAULT_ROWS: u64 = 30u64
+const EVENT_CAP: u64 = 64u64
+const RX_CAP: u64 = 65_536u64
+const DEFAULT_TITLE: str = " "
+
+const BAR_H: f32 = 30.0
+const BAR_LEFT: f32 = 4.0
+const BAR_RIGHT: f32 = 4.0
+const TAB_GAP: f32 = 2.0
+const TAB_MIN_W: f32 = 96.0
+const TAB_MAX_W: f32 = 280.0
+const CTRL_W: f32 = 28.0
+const CTRL_GAP: f32 = 2.0
+const DIV_W: f32 = 5.0
+const EDGE_PT: f32 = 5.0
+const MIN_RATIO: f32 = 0.12
+const MAX_RATIO: f32 = 0.88
+const NO_NODE: u64 = 0xffff_ffff_ffff_ffffu64
+const NSHORTCUTS: u64 = 8u64
+const SC_CTRL: u8 = 1u8
+const SC_SHIFT: u8 = 2u8
+const SC_ALT: u8 = 4u8
+const SC_SUPER: u8 = 8u8
+
+@derive(Copy, Eq)
+enum SplitAxis {
+    Cols,
+    Rows,
+}
+
+@derive(Copy)
+enum LNode {
+    Dead,
+    Leaf { pane: u64 },
+    Split { axis: SplitAxis, ratio: f32, first: u64, second: u64 },
+}
+
+@derive(Copy)
+struct RectP {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+@derive(Copy)
+struct ChromeHit {
+    kind: u8,
+    tab: u64,
+}
+
+struct PaneSlot {
+    uid: u64,
+    state: ui.terminal.PaneState,
+    eof: bool,
+    rx: std.bytes.Bytes,
+    tracker: ui.terminal.InputTracker,
+}
+
+struct ProcSlot {
+    uid: u64,
+    proc: pty.Pty,
+}
+
+struct Tab {
+    panes: Vec<PaneSlot>,
+    nodes: Vec<LNode>,
+    root: u64,
+    active_pane: u64,
+}
+
+@derive(Copy)
+struct Shortcut {
+    /// 0 = key chord, 1 = wheel up, 2 = wheel down.
+    kind: u8,
+    key: i32,
+    mods: u8,
+}
+
+struct App {
+    tabs: Vec<Tab>,
+    active_tab: u64,
+    font_pt: f32,
+    reg_face: u8,
+    bold_face: u8,
+    italic_face: u8,
+    bold_italic_face: u8,
+    metrics: ui.terminal.CellMetrics,
+    win_w: f32,
+    win_h: f32,
+    shell: str,
+    cwd: str,
+    ptr_x: f32,
+    ptr_y: f32,
+    next_uid: u64,
+    fullscreen: bool,
+    wheel_accum: f32,
+    settings_open: bool,
+    theme_id: u8,
+    copy_on_select: bool,
+    cursor_blink: bool,
+    shortcuts: Vec<Shortcut>,
+    capture_action: i64,
+}
+
+// ---- palette ----------------------------------------------------------------------------
+
+fn c_bar() -> ui.Color { ui.Color.from_rgb(0x161b22u32, 1.0) }
+fn c_tab_active() -> ui.Color { ui.Color.from_rgb(0x21262du32, 1.0) }
+fn c_tab_hover() -> ui.Color { ui.Color.from_rgb(0x1c2128u32, 1.0) }
+fn c_pane_bg() -> ui.Color { ui.Color.from_rgb(0x0f1116u32, 1.0) }
+fn c_text() -> ui.Color { ui.Color.from_rgb(0xe6edf3u32, 1.0) }
+fn c_muted() -> ui.Color { ui.Color.from_rgb(0x8b949eu32, 1.0) }
+fn c_accent() -> ui.Color { ui.Color.from_rgb(0x7aa2f7u32, 1.0) }
+fn c_divider() -> ui.Color { ui.Color.from_rgb(0x30363du32, 1.0) }
+
+// ---- font / metrics ---------------------------------------------------------------------
+
+fn ceil_u32(v: f32) -> u32 {
+    if !std.f32.is_finite(v) || v <= 10.0 { return 10u32 }
+    if v >= 16384.0 { return 16384u32 }
+    let f: u32 = v.to_u32()
+    if f.to_f32() < v { f + 1u32 } else { f }
+}
+
+fn window_scale(sh: ui.Window) -> f32 needs { ui.WindowHost } {
+    let backing: f32 = match sh.window_display() {
+        .Some(dm) => if std.f32.is_finite(dm.scale) && dm.scale > 0.0 { dm.scale } else { 1.0 },
+        .None => 1.0,
+    }
+    let ui_s: f32 = sh.ui_scale()
+    let eff_ui: f32 = if std.f32.is_finite(ui_s) && ui_s > 0.0 { ui_s } else { 1.0 }
+    let total: f32 = backing * eff_ui
+    if std.f32.is_finite(total) && total > 0.0 { total } else { 1.0 }
+}
+
+fn measure_metrics(sh: ui.Window, defaults: ui.terminal.CellMetrics, size_pt: f32, reg_face: u8) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let scale_factor: f32 = window_scale(sh)
+    let size_ratio: f32 = size_pt / FONT_PT
+    let sample_w: f32 = sh.measure_text("MMMMMMMMMM", size_pt, reg_face, "")
+    let cell_w: f32 = if std.f32.is_finite(sample_w) && sample_w >= 20.0 {
+        sample_w / 10.0
+    } else {
+        defaults.cell_w * size_ratio
+    }
+    match sh.font_metrics(size_pt, reg_face) {
+        .Some(fm) => {
+            if fm.valid() {
+                let raw_h: f32 = fm.line_h()
+                let cell_h: f32 = if raw_h >= 6.0 { raw_h * 1.12 } else { defaults.cell_h * size_ratio }
+                ui.terminal.CellMetrics {
+                    cell_w,
+                    cell_h,
+                    ascent: fm.ascent,
+                    descent: fm.descent,
+                    pad_x: defaults.pad_x,
+                    pad_y: defaults.pad_y,
+                    scale_factor,
+                }
+            } else {
+                ui.terminal.CellMetrics {
+                    cell_w,
+                    cell_h: defaults.cell_h * size_ratio,
+                    ascent: defaults.ascent * size_ratio,
+                    descent: defaults.descent * size_ratio,
+                    pad_x: defaults.pad_x,
+                    pad_y: defaults.pad_y,
+                    scale_factor,
+                }
+            }
+        },
+        .None => ui.terminal.CellMetrics {
+            cell_w,
+            cell_h: defaults.cell_h * size_ratio,
+            ascent: defaults.ascent * size_ratio,
+            descent: defaults.descent * size_ratio,
+            pad_x: defaults.pad_x,
+            pad_y: defaults.pad_y,
+            scale_factor,
+        },
+    }
+}
+
+fn compact_family(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b != 32u8 { out.push_byte(b) }
+    }
+    out
+}
+
+fn try_bind_style(mut sh: ui.Window, slot: u8, family: str, suffix: str) -> bool needs { ui.WindowHost } {
+    if sh.font(slot, std.text.concat(family, std.text.concat("-", suffix)), 0u8) { return true }
+    let compact: str = compact_family(family)
+    if compact != family && sh.font(slot, std.text.concat(compact, std.text.concat("-", suffix)), 0u8) { return true }
+    if sh.font(slot, std.text.concat(family, std.text.concat(" ", suffix)), 0u8) { return true }
+    false
+}
+
+fn try_bind_bold(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
+    if std.os.windows() {
+        if sh.font(ui.FACE_USER, "Cascadia Mono", 3) { return ui.FACE_USER }
+        if sh.font(ui.FACE_USER, "Consolas", 3) { return ui.FACE_USER }
+        return ui.FACE_MONO
+    }
+    if std.os.linux() {
+        if sh.font(ui.FACE_USER, "monospace", 3) { return ui.FACE_USER }
+        return ui.FACE_MONO
+    }
+    if sh.font(ui.FACE_USER, "SF Mono", 3u8) { return ui.FACE_USER }
+    if sh.font(ui.FACE_USER, "Menlo", 3u8) { return ui.FACE_USER }
+    if sh.font(ui.FACE_USER, "DejaVu Sans Mono", 3u8) { return ui.FACE_USER }
+    ui.FACE_MONO
+}
+
+fn try_bind_italic(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
+    let slot: u8 = ui.FACE_USER + 1u8
+    if std.os.windows() {
+        if sh.font(slot, "Cascadia-Mono-Italic", 0) { return slot }
+        if sh.font(slot, "CascadiaMono-Italic", 0) { return slot }
+        if sh.font(slot, "Consolas-Italic", 0) { return slot }
+        return ui.FACE_MONO
+    }
+    if sh.font(slot, "SFMono-RegularItalic", 0u8) { return slot }
+    if sh.font(slot, "Menlo-Italic", 0u8) { return slot }
+    if sh.font(slot, "DejaVuSansMono-Oblique", 0u8) { return slot }
+    if sh.font(slot, "Courier-Oblique", 0u8) { return slot }
+    ui.FACE_MONO
+}
+
+fn try_bind_bold_italic(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
+    let slot: u8 = ui.FACE_USER + 2u8
+    if std.os.windows() {
+        if sh.font(slot, "Cascadia-Mono-Bold-Italic", 0) { return slot }
+        if sh.font(slot, "CascadiaMono-BoldItalic", 0) { return slot }
+        if sh.font(slot, "Consolas-BoldItalic", 0) { return slot }
+        return ui.FACE_MONO
+    }
+    if sh.font(slot, "SFMono-BoldItalic", 0u8) { return slot }
+    if sh.font(slot, "Menlo-BoldItalic", 0u8) { return slot }
+    if sh.font(slot, "DejaVuSansMono-BoldOblique", 0u8) { return slot }
+    if sh.font(slot, "Courier-BoldOblique", 0u8) { return slot }
+    ui.FACE_MONO
+}
+
+fn bind_fonts(mut sh: ui.Window) -> (u8, u8, u8, u8) needs { ui.WindowHost } {
+    let fams: [str; 4] = ["JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrains Mono", "DejaVu Sans Mono"]
+    for fam in fams {
+        if sh.font(REG_FACE_SLOT, fam, 0u8) {
+            let bold: u8 = if sh.font(ui.FACE_USER, fam, 3u8) { ui.FACE_USER } else { try_bind_bold(mut sh) }
+            let italic: u8 = if try_bind_style(mut sh, ui.FACE_USER + 1u8, fam, "Italic") { ui.FACE_USER + 1u8 } else { try_bind_italic(mut sh) }
+            let bold_italic: u8 = if try_bind_style(mut sh, ui.FACE_USER + 2u8, fam, "BoldItalic") { ui.FACE_USER + 2u8 } else { try_bind_bold_italic(mut sh) }
+            return (REG_FACE_SLOT, bold, italic, bold_italic)
+        }
+    }
+    (ui.FACE_MONO, try_bind_bold(mut sh), try_bind_italic(mut sh), try_bind_bold_italic(mut sh))
+}
+
+fn clamp_font_size(v: f32) -> f32 {
+    if !std.f32.is_finite(v) { return FONT_PT }
+    if v < MIN_FONT_PT { MIN_FONT_PT } else if v > MAX_FONT_PT { MAX_FONT_PT } else { v }
+}
+
+fn normalize_key(raw: i32) -> i32 {
+    if raw >= 65i32 && raw <= 90i32 { raw + 32i32 } else { raw }
+}
+
+fn shortcut_flags(ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> u8 {
+    let km: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    let f = 0u8
+    if km.ctrl { f |= SC_CTRL }
+    if km.shift { f |= SC_SHIFT }
+    if km.alt { f |= SC_ALT }
+    if km.super_key { f |= SC_SUPER }
+    f
+}
+
+fn default_shortcuts() -> Vec<Shortcut> {
+    let v: Vec<Shortcut> = Vec.new<Shortcut>()
+    v.push(Shortcut { kind: 1u8, key: 0i32, mods: SC_CTRL })
+    v.push(Shortcut { kind: 2u8, key: 0i32, mods: SC_CTRL })
+    v.push(Shortcut { kind: 0u8, key: 116i32, mods: SC_CTRL | SC_SHIFT })
+    v.push(Shortcut { kind: 0u8, key: 119i32, mods: SC_CTRL | SC_SHIFT })
+    v.push(Shortcut { kind: 0u8, key: 100i32, mods: SC_CTRL | SC_SHIFT })
+    v.push(Shortcut { kind: 0u8, key: 101i32, mods: SC_CTRL | SC_SHIFT })
+    v.push(Shortcut { kind: 0u8, key: ui.engine.HOST_KEY_F11, mods: 0u8 })
+    v.push(Shortcut { kind: 0u8, key: 44i32, mods: SC_CTRL })
+    v
+}
+
+fn shortcut_name(id: u64) -> str {
+    if id == 0u64 { "Zoom +".clone() }
+    else if id == 1u64 { "Zoom -".clone() }
+    else if id == 2u64 { "Nova aba".clone() }
+    else if id == 3u64 { "Fechar painel/aba".clone() }
+    else if id == 4u64 { "Dividir colunas".clone() }
+    else if id == 5u64 { "Dividir linhas".clone() }
+    else if id == 6u64 { "Tela cheia".clone() }
+    else if id == 7u64 { "Configurações".clone() }
+    else { "Atalho".clone() }
+}
+
+fn key_name(code: i32) -> str {
+    if code >= 97i32 && code <= 122i32 {
+        let letters: str = "abcdefghijklmnopqrstuvwxyz"
+        let i: u64 = (code - 97i32).to_u64()
+        return letters[i..i + 1u64].clone()
+    }
+    if code >= 48i32 && code <= 57i32 {
+        let digits: str = "0123456789"
+        let i: u64 = (code - 48i32).to_u64()
+        return digits[i..i + 1u64].clone()
+    }
+    if code == 44i32 { return ",".clone() }
+    if code == 61i32 { return "=".clone() }
+    if code == 45i32 { return "-".clone() }
+    if code == 43i32 { return "+".clone() }
+    if code == ui.engine.HOST_KEY_F11 { return "F11".clone() }
+    if code == ui.engine.HOST_KEY_F12 { return "F12".clone() }
+    if code == ui.engine.HOST_KEY_ESCAPE { return "Esc".clone() }
+    if code == ui.engine.HOST_KEY_TAB { return "Tab".clone() }
+    if code == ui.engine.HOST_KEY_ENTER { return "Enter".clone() }
+    if code == ui.engine.HOST_KEY_SPACE { return "Espaço".clone() }
+    "tecla ${code}"
+}
+
+fn mod_string(flags: u8) -> str {
+    let out: str = ""
+    if (flags & SC_CTRL) != 0u8 { out = std.text.concat(out, "Ctrl + ") }
+    if (flags & SC_SHIFT) != 0u8 { out = std.text.concat(out, "Shift + ") }
+    if (flags & SC_ALT) != 0u8 { out = std.text.concat(out, "Alt + ") }
+    if (flags & SC_SUPER) != 0u8 { out = std.text.concat(out, "Super + ") }
+    out
+}
+
+fn shortcut_label(sc: Shortcut) -> str {
+    let m: str = mod_string(sc.mods)
+    if sc.kind == 1u8 { return std.text.concat(m, "roda cima") }
+    if sc.kind == 2u8 { return std.text.concat(m, "roda baixo") }
+    std.text.concat(m, key_name(sc.key))
+}
+
+fn encode_shortcut(sc: Shortcut) -> str {
+    "${sc.kind}:${sc.key}:${sc.mods}"
+}
+
+fn decode_shortcut(txt: str, fallback: Shortcut) -> Shortcut {
+    let parts: Vec<str> = txt.split(":")
+    if parts.len() != 3u64 { return fallback }
+    let k = std.num.parse_u64(parts[0]) ?? fallback.kind.to_u64()
+    let key = std.num.parse_i64(parts[1]) ?? fallback.key.to_i64()
+    let m = std.num.parse_u64(parts[2]) ?? fallback.mods.to_u64()
+    if (k != 0u64 && k != 1u64 && k != 2u64) || m > 15u64 { return fallback }
+    Shortcut { kind: k.to_u8(), key: key.to_i32(), mods: m.to_u8() }
+}
+
+fn match_shortcut_key(app: App, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> i64 {
+    let flags: u8 = shortcut_flags(ev, platform)
+    let code: i32 = normalize_key(ev.a)
+    for i in 0..app.shortcuts.len() {
+        let sc = app.shortcuts[i]
+        if sc.kind == 0u8 && sc.mods == flags && sc.key == code {
+            return i.to_i64()
+        }
+    }
+    -1i64
+}
+
+fn match_shortcut_plain(app: App, code: i32, flags: u8) -> i64 {
+    let norm: i32 = normalize_key(code)
+    for i in 0..app.shortcuts.len() {
+        let sc = app.shortcuts[i]
+        if sc.kind == 0u8 && sc.mods == flags && sc.key == norm {
+            return i.to_i64()
+        }
+    }
+    -1i64
+}
+
+/// Returns `(handled, quit)`.
+fn run_action(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64, act: i64) -> (bool, bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    if act == 0i64 {
+        let next_pt: f32 = clamp_font_size(app.font_pt + 1.0)
+        let _ = apply_font_pt(mut app, mut procs, sh, now, next_pt)
+        save_prefs(app)
+        (true, false)
+    } else if act == 1i64 {
+        let next_pt: f32 = clamp_font_size(app.font_pt - 1.0)
+        let _ = apply_font_pt(mut app, mut procs, sh, now, next_pt)
+        save_prefs(app)
+        (true, false)
+    } else if act == 2i64 {
+        let _ = app.new_tab(mut procs, sh, now)
+        (true, false)
+    } else if act == 3i64 {
+        let end: bool = app.close_active_pane(mut procs, sh, now)
+        (true, end)
+    } else if act == 4i64 {
+        let _ = app.split_active(mut procs, sh, now, SplitAxis.Cols)
+        (true, false)
+    } else if act == 5i64 {
+        let _ = app.split_active(mut procs, sh, now, SplitAxis.Rows)
+        (true, false)
+    } else if act == 6i64 {
+        toggle_fullscreen(mut app, sh)
+        (true, false)
+    } else if act == 7i64 {
+        app.settings_open = !app.settings_open
+        app.capture_action = -1i64
+        (true, false)
+    } else {
+        (false, false)
+    }
+}
+
+const THEME_COUNT: u8 = 6u8;
+
+fn theme_name(id: u8) -> str {
+    if id == 1u8 { "Light".clone() }
+    else if id == 2u8 { "Nord".clone() }
+    else if id == 3u8 { "Tokyo Night".clone() }
+    else if id == 4u8 { "Gruvbox".clone() }
+    else if id == 5u8 { "Catppuccin".clone() }
+    else { "Dark".clone() }
+}
+
+fn configure_state(mut state: ui.terminal.PaneState, theme_id: u8, copy_on_select: bool, cursor_blink: bool) {
+    if theme_id == 1u8 {
+        state.set_theme(ui.terminal.ThemeKind.Light)
+    } else if theme_id == 2u8 {
+        state.set_custom_theme(ui.terminal.Theme.nord(), ui.terminal.ThemeKind.Dark)
+    } else if theme_id == 3u8 {
+        state.set_custom_theme(ui.terminal.Theme.tokyo_night(), ui.terminal.ThemeKind.Dark)
+    } else if theme_id == 4u8 {
+        state.set_custom_theme(ui.terminal.Theme.gruvbox(), ui.terminal.ThemeKind.Dark)
+    } else if theme_id == 5u8 {
+        state.set_custom_theme(ui.terminal.Theme.catppuccin(), ui.terminal.ThemeKind.Dark)
+    } else {
+        state.set_theme(ui.terminal.ThemeKind.Dark)
+    }
+    state.copy_on_select = copy_on_select
+    state.cursor_blink_enabled = cursor_blink
+}
+
+fn App.apply_prefs(mut app: App) {
+    for ti in 0..app.tabs.len() {
+        let np = app.tabs[ti].panes.len()
+        for pi in 0..np {
+            configure_state(mut app.tabs[ti].panes[pi].state, app.theme_id, app.copy_on_select, app.cursor_blink)
+        }
+    }
+}
+
+fn settings_dir() -> str needs { std.sys.Env } {
+    let base: str = match std.sys.Env.var("XDG_CONFIG_HOME") {
+        .Some(v) => v,
+        .None => std.text.concat(std.sys.Env.var("HOME") ?? "", "/.config"),
+    }
+    std.text.concat(base, "/bloodterm")
+}
+
+fn load_prefs(mut app: App) needs { std.sys.Fs, std.sys.Env } {
+    let path: str = std.text.concat(settings_dir(), "/settings")
+    let txt = try { std.sys.Fs.read_text(path)? } catch { _ => return }
+    for line in txt.lines() {
+        if line.starts_with("font=") {
+            app.font_pt = clamp_font_size((std.num.parse_f64(line[5..].clone()) ?? FONT_PT.to_f64()).to_f32())
+        } else if line.starts_with("theme=") {
+            let v: u64 = std.num.parse_u64(line[6..].clone()) ?? 0u64
+            if v < THEME_COUNT.to_u64() { app.theme_id = v.to_u8() }
+        } else if line.starts_with("blink=") {
+            app.cursor_blink = line[6..].clone() == "1"
+        } else if line.starts_with("copy=") {
+            app.copy_on_select = line[5..].clone() == "1"
+        } else if line.starts_with("sc") {
+            let kv: Vec<str> = line.split("=")
+            if kv.len() == 2u64 && kv[0].starts_with("sc") {
+                let idx: u64 = std.num.parse_u64(kv[0][2..].clone()) ?? 999u64
+                if idx < app.shortcuts.len() {
+                    let fb: Shortcut = app.shortcuts[idx]
+                    app.shortcuts[idx] = decode_shortcut(kv[1], fb)
+                }
+            }
+        }
+    }
+}
+
+fn save_prefs(app: App) needs { std.sys.Fs, std.sys.Env } {
+    let dir: str = settings_dir()
+    let _ = try { std.sys.Fs.make_dir_all(dir.clone())? } catch { _ => return }
+    let path: str = std.text.concat(dir, "/settings")
+    let blink: str = if app.cursor_blink { "1" } else { "0" }
+    let copy: str = if app.copy_on_select { "1" } else { "0" }
+    let txt: str = "font=${app.font_pt.to_i32()}\ntheme=${app.theme_id}\nblink=${blink}\ncopy=${copy}\n"
+    let all: str = txt
+    for i in 0..app.shortcuts.len() {
+        all = std.text.concat(all, "sc${i}=${encode_shortcut(app.shortcuts[i])}\n")
+    }
+    let _ = try { std.sys.write_text(path, all)? } catch { _ => return }
+}
+
+/// 1 = zoom in, -1 = zoom out, 2 = reset, 0 = not a zoom chord.
+fn zoom_key(ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> i8 {
+    if ev.kind != ui.engine.EV_KEY { return 0 }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    if !mods.ctrl || mods.alt || mods.super_key { return 0 }
+    if ev.a == 61i32 || ev.a == 43i32 { return 1 }
+    if ev.a == 45i32 || ev.a == 95i32 { return -1 }
+    if ev.a == 48i32 { return 2 }
+    0
+}
+
+// ---- tab bar geometry -------------------------------------------------------------------
+
+fn bar_h_for(font_pt: f32) -> f32 {
+    let h = font_pt * 2.5
+    if h < 34.0 { 34.0 } else if h > 68.0 { 68.0 } else { h }
+}
+
+fn bar_h(app: App) -> f32 { bar_h_for(app.font_pt) }
+
+fn ctrl_w(app: App) -> f32 {
+    let w = bar_h(app) * 0.92
+    if w < 30.0 { 30.0 } else { w }
+}
+
+fn bar_font(app: App) -> f32 { app.font_pt }
+
+fn icon_font(app: App) -> f32 {
+    let s = app.font_pt * 1.35
+    if s < 17.0 { 17.0 } else { s }
+}
+
+fn tab_width(app: App) -> f32 {
+    let n = app.tabs.len()
+    let reserve = BAR_LEFT + BAR_RIGHT + 6.0 * ctrl_w(app) + 5.0 * CTRL_GAP + 8.0
+    let avail = app.win_w - reserve
+    if n == 0u64 || avail <= 8.0 { return TAB_MIN_W }
+    let w = (avail - (n - 1u64).to_f32() * TAB_GAP) / n.to_f32()
+    if w < TAB_MIN_W { TAB_MIN_W } else if w > TAB_MAX_W { TAB_MAX_W } else { w }
+}
+
+fn tab_x(app: App, i: u64) -> f32 {
+    BAR_LEFT + i.to_f32() * (tab_width(app) + TAB_GAP)
+}
+
+fn actions_x(app: App) -> f32 {
+    app.win_w - BAR_RIGHT - (6.0 * ctrl_w(app) + 5.0 * CTRL_GAP)
+}
+
+fn ctrl_x(app: App, slot: u64) -> f32 {
+    actions_x(app) + slot.to_f32() * (ctrl_w(app) + CTRL_GAP)
+}
+
+fn hit_chrome(app: App, px: f32, py: f32) -> ChromeHit {
+    if py < 0.0 || py >= bar_h(app) { return ChromeHit { kind: 0u8, tab: 0u64 } }
+    if px >= actions_x(app) {
+        for s in 0..6u64 {
+            let x = ctrl_x(app, s)
+            if px >= x && px < x + ctrl_w(app) {
+                return ChromeHit { kind: 3u8 + s.to_u8(), tab: 0u64 }
+            }
+        }
+        return ChromeHit { kind: 0u8, tab: 0u64 }
+    }
+    let n = app.tabs.len()
+    let tw = tab_width(app)
+    if n > 0u64 && px >= BAR_LEFT {
+        let i = ((px - BAR_LEFT) / (tw + TAB_GAP)).to_i64()
+        if i >= 0 && i.to_u64() < n {
+            let ti = i.to_u64()
+            let x = tab_x(app, ti)
+            if px >= x && px < x + tw {
+                let close_w = 6.0 + app.font_pt * 0.35 + icon_font(app) * 1.1 + app.font_pt * 0.35
+                if px >= x + tw - close_w { return ChromeHit { kind: 2u8, tab: ti } }
+                return ChromeHit { kind: 1u8, tab: ti }
+            }
+        }
+    }
+    ChromeHit { kind: 0u8, tab: 0u64 }
+}
+
+fn ptr_in_btn(app: App, slot: u64) -> bool {
+    if app.ptr_y < 0.0 || app.ptr_y >= bar_h(app) { return false }
+    let x = ctrl_x(app, slot)
+    app.ptr_x >= x && app.ptr_x < x + ctrl_w(app)
+}
+
+fn tab_label(app: App, ti: u64) -> str {
+    if ti < app.tabs.len() {
+        let ap = app.tabs[ti].active_pane
+        if ap < app.tabs[ti].panes.len() {
+            let t = ui.terminal.PaneState.published_title(app.tabs[ti].panes[ap].state)
+            let tr = t.trim()
+            if tr.len() > 0u64 { return tr.clone() }
+        }
+    }
+    "shell".clone()
+}
+
+// ---- layout tree helpers ----------------------------------------------------------------
+
+fn find_leaf(tab: Tab, pane: u64) -> Option<u64> {
+    for i in 0..tab.nodes.len() {
+        if tab.nodes[i] is .Leaf { pane: p } {
+            if p == pane { return .Some(i) }
+        }
+    }
+    .None
+}
+
+fn find_parent(tab: Tab, child: u64) -> Option<u64> {
+    for i in 0..tab.nodes.len() {
+        if tab.nodes[i] is .Split { first, second, .. } {
+            if first == child || second == child { return .Some(i) }
+        }
+    }
+    .None
+}
+
+fn first_pane(tab: Tab, node_id: u64) -> Option<u64> {
+    if node_id >= tab.nodes.len() { return .None }
+    match tab.nodes[node_id] {
+        .Leaf { pane } => .Some(pane),
+        .Split { first, .. } => first_pane(tab, first),
+        .Dead => .None,
+    }
+}
+
+fn Tab.split(mut tab: Tab, axis: SplitAxis, move slot: PaneSlot) -> u64 {
+    let old_pane = tab.active_pane
+    let pane_idx = tab.panes.len()
+    match find_leaf(tab, old_pane) {
+        .Some(leaf_id) => {
+            let old_leaf = tab.nodes.len()
+            tab.nodes.push(LNode.Leaf { pane: old_pane })
+            let new_leaf = tab.nodes.len()
+            tab.nodes.push(LNode.Leaf { pane: pane_idx })
+            tab.nodes[leaf_id] = LNode.Split { axis, ratio: 0.5, first: old_leaf, second: new_leaf }
+            tab.panes.push(move slot)
+            tab.active_pane = pane_idx
+        },
+        .None => {
+            let new_leaf = tab.nodes.len()
+            tab.nodes.push(LNode.Leaf { pane: pane_idx })
+            tab.panes.push(move slot)
+            tab.root = new_leaf
+            tab.active_pane = pane_idx
+        },
+    }
+    pane_idx
+}
+
+/// Closes pane `pane_idx`; true when the tab has no panes left (and its panes were all consumed).
+fn Tab.close_pane(mut tab: Tab, pane_idx: u64) -> (bool, u64) {
+    match find_leaf(tab, pane_idx) {
+        .None => (false, NO_NODE),
+        .Some(leaf_id) => {
+            match find_parent(tab, leaf_id) {
+                .None => {
+                    tab.nodes[leaf_id] = LNode.Dead
+                    (true, NO_NODE)
+                },
+                .Some(pid) => {
+                    let sibling = match tab.nodes[pid] {
+                        .Split { first, second, .. } => if first == leaf_id { second } else { first },
+                        _ => leaf_id,
+                    }
+                    match find_parent(tab, pid) {
+                        .Some(gid) => {
+                            let repl = match tab.nodes[gid] {
+                                .Split { axis, ratio, first, second } => if first == pid {
+                                    LNode.Split { axis, ratio, first: sibling, second }
+                                } else {
+                                    LNode.Split { axis, ratio, first, second: sibling }
+                                },
+                                _ => LNode.Dead,
+                            }
+                            tab.nodes[gid] = repl
+                        },
+                        .None => { tab.root = sibling },
+                    }
+                    tab.nodes[pid] = LNode.Dead
+                    tab.nodes[leaf_id] = LNode.Dead
+                    let removed_uid: u64 = NO_NODE
+                    match tab.panes.try_remove(pane_idx) {
+                        .Some(p) => { removed_uid = p.uid },
+                        .None => {},
+                    }
+                    for i in 0..tab.nodes.len() {
+                        if tab.nodes[i] is .Leaf { pane: p } {
+                            if p > pane_idx { tab.nodes[i] = LNode.Leaf { pane: p - 1u64 } }
+                        }
+                    }
+                    match first_pane(tab, tab.root) {
+                        .Some(p) => tab.active_pane = p,
+                        .None => {},
+                    }
+                    (false, removed_uid)
+                },
+            }
+        },
+    }
+}
+
+fn hit_pane(tab: Tab, node_id: u64, x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> Option<(u64, RectP)> {
+    if node_id >= tab.nodes.len() { return .None }
+    match tab.nodes[node_id] {
+        .Leaf { pane } => {
+            if px >= x && px < x + w && py >= y && py < y + h {
+                .Some((pane, RectP { x, y, w, h }))
+            } else {
+                .None
+            }
+        },
+        .Split { axis, ratio, first, second } => {
+            if axis is .Cols {
+                let usable = w - DIV_W
+                if usable < 2.0 { return .None }
+                let w1 = usable * ratio
+                if px < x + w1 { return hit_pane(tab, first, x, y, w1, h, px, py) }
+                if px >= x + w1 + DIV_W { return hit_pane(tab, second, x + w1 + DIV_W, y, usable - w1, h, px, py) }
+                .None
+            } else {
+                let usable = h - DIV_W
+                if usable < 2.0 { return .None }
+                let h1 = usable * ratio
+                if py < y + h1 { return hit_pane(tab, first, x, y, w, h1, px, py) }
+                if py >= y + h1 + DIV_W { return hit_pane(tab, second, x, y + h1 + DIV_W, w, usable - h1, px, py) }
+                .None
+            }
+        },
+        .Dead => .None,
+    }
+}
+
+/// Returns `(node, axis, origin, span, ratio)` for the divider under `(px, py)`.
+fn hit_divider(tab: Tab, node_id: u64, x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> Option<(u64, SplitAxis, f32, f32, f32)> {
+    if node_id >= tab.nodes.len() { return .None }
+    match tab.nodes[node_id] {
+        .Split { axis, ratio, first, second } => {
+            if axis is .Cols {
+                let usable = w - DIV_W
+                if usable < 2.0 { return .None }
+                let w1 = usable * ratio
+                let dx = x + w1
+                if px >= dx - 2.0 && px <= dx + DIV_W + 2.0 && py >= y && py < y + h {
+                    return .Some((node_id, axis, x, usable, ratio))
+                }
+                if px < dx { return hit_divider(tab, first, x, y, w1, h, px, py) }
+                hit_divider(tab, second, x + w1 + DIV_W, y, usable - w1, h, px, py)
+            } else {
+                let usable = h - DIV_W
+                if usable < 2.0 { return .None }
+                let h1 = usable * ratio
+                let dy = y + h1
+                if py >= dy - 2.0 && py <= dy + DIV_W + 2.0 && px >= x && px < x + w {
+                    return .Some((node_id, axis, y, usable, ratio))
+                }
+                if py < dy { return hit_divider(tab, first, x, y, w, h1, px, py) }
+                hit_divider(tab, second, x, y + h1 + DIV_W, w, usable - h1, px, py)
+            }
+        },
+        _ => .None,
+    }
+}
+
+fn collect_panes(tab: Tab, node_id: u64, x: f32, y: f32, w: f32, h: f32, mut out: Vec<(u64, RectP)>) {
+    if node_id >= tab.nodes.len() { return }
+    match tab.nodes[node_id] {
+        .Leaf { pane } => out.push((pane, RectP { x, y, w, h })),
+        .Split { axis, ratio, first, second } => {
+            if axis is .Cols {
+                let usable = w - DIV_W
+                if usable < 2.0 { return }
+                let w1 = usable * ratio
+                collect_panes(tab, first, x, y, w1, h, mut out)
+                collect_panes(tab, second, x + w1 + DIV_W, y, usable - w1, h, mut out)
+            } else {
+                let usable = h - DIV_W
+                if usable < 2.0 { return }
+                let h1 = usable * ratio
+                collect_panes(tab, first, x, y, w, h1, mut out)
+                collect_panes(tab, second, x, y + h1 + DIV_W, w, usable - h1, mut out)
+            }
+        },
+        .Dead => {},
+    }
+}
+
+// ---- PTY / pane actions -----------------------------------------------------------------
+
+fn write_pty(mut p: pty.Pty, bytes: [u8]) -> bool needs { pty.PtySys, std.os.Libc } {
+    if bytes.len() == 0u64 { return true }
+    try {
+        pty.Pty.write_all(mut p, bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+fn clamp_dim(v: u64) -> u16 {
+    if v < 1u64 { 1u16 } else if v > 65535u64 { 65535u16 } else { v.to_u16() }
+}
+
+fn proc_index(procs: Vec<ProcSlot>, uid: u64) -> Option<u64> {
+    for i in 0..procs.len() {
+        if procs[i].uid == uid { return .Some(i) }
+    }
+    .None
+}
+
+fn kill_uid(mut procs: Vec<ProcSlot>, uid: u64) needs { pty.PtySys, std.os.Libc } {
+    match proc_index(procs, uid) {
+        .Some(i) => {
+            match procs.try_remove(i) {
+                .Some(ps) => {
+                    let ProcSlot { proc, .. } = move ps
+                    let _ = pty.Pty.kill_and_close(move proc)
+                },
+                .None => {},
+            }
+        },
+        .None => {},
+    }
+}
+
+fn kill_uids(mut procs: Vec<ProcSlot>, uids: Vec<u64>) needs { pty.PtySys, std.os.Libc } {
+    for i in 0..uids.len() { kill_uid(mut procs, uids[i]) }
+}
+
+fn dispatch(
+    mut actions: Vec<ui.terminal.PaneAction>,
+    mut pane: PaneSlot,
+    mut procs: Vec<ProcSlot>,
+    sh: ui.Window,
+    now_ns: u64,
+) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let alive = true
+    if actions.len() == 0u64 { return alive }
+    let pid = proc_index(procs, pane.uid)
+    let drained: Vec<ui.terminal.PaneAction> = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
+    for act in move drained {
+        match move act {
+            .SendBytes(bytes) => {
+                if pid is .Some(pi) {
+                    if !write_pty(mut procs[pi].proc, bytes.view_of()) { alive = false }
+                }
+            },
+            .ResizePty { size, pixels: _ } => {
+                if pid is .Some(pi) {
+                    let resized = try {
+                        pty.Pty.resize(procs[pi].proc, pty.WinSize.new(clamp_dim(size.rows), clamp_dim(size.cols)))?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false,
+                    }
+                    if !resized { alive = false }
+                }
+            },
+            .CopyText(text) => { let _ = ui.Window.clipboard_write(sh, text) },
+            .RequestPaste => {
+                if ui.Window.clipboard_read(sh) is .Some(clip) {
+                    if clip.len() > 0u64 {
+                        let follow: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+                        pane.state.handle_input(ui.terminal.PaneInput.Paste(clip), now_ns, mut follow)
+                        if follow.len() > 0u64 {
+                            if !dispatch(mut follow, mut pane, mut procs, sh, now_ns) { alive = false }
+                        }
+                    }
+                }
+            },
+            .TitleChanged(_) => {},
+            .Bell | .OpenLink(_) | .CwdChanged(_) | .OscExt(_) | .TmuxControl(_) => {},
+        }
+    }
+    alive
+}
+
+fn initial_grid(metrics: ui.terminal.CellMetrics, w: f32, h: f32) -> (u64, u64) {
+    let grid: vt.GridSize = metrics.grid_for(w, h)
+    let rows: u64 = if grid.rows < 1u64 { 1u64 } else { grid.rows }
+    let cols: u64 = if grid.cols < 1u64 { 1u64 } else { grid.cols }
+    (rows, cols)
+}
+
+fn spawn_proc(uid: u64, shell: str, cwd: str, rows: u64, cols: u64) -> ProcSlot needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let env_set: Vec<(str, str)> = Vec.new<(str, str)>()
+    env_set.push(("TERM", "xterm-256color"))
+    env_set.push(("COLORTERM", "truecolor"))
+    let opts: pty.SpawnOptions = pty.SpawnOptions {
+        cwd: cwd.clone(),
+        env: pty.EnvPolicy.Overlay { set: env_set, unset: Vec.new<str>() },
+        size: pty.WinSize.new(clamp_dim(rows), clamp_dim(cols)),
+    }
+    let proc: pty.Pty = pty.Pty.spawn(shell, [], opts)?
+    ProcSlot { uid, proc }
+}
+
+fn make_pane(sh: ui.Window, metrics: ui.terminal.CellMetrics, font_pt: f32, mono: u8, bold: u8, italic: u8, bold_italic: u8, rows: u64, cols: u64, uid: u64, theme_id: u8, copy_on_select: bool, cursor_blink: bool) -> PaneSlot needs { ui.WindowHost } {
+    let state: ui.terminal.PaneState = ui.terminal.PaneState.new(rows, cols, ui.terminal.ThemeKind.Dark)
+    configure_state(mut state, theme_id, copy_on_select, cursor_blink)
+    state.set_metrics(metrics, font_pt)
+    state.mono_face = mono
+    state.bold_face = bold
+    state.italic_face = italic
+    state.bold_italic_face = bold_italic
+    state.color_emoji_icons = sh.has_cap(ui.CAP_ICONS)
+    PaneSlot { uid, state, eof: false, rx: std.bytes.Bytes.with_capacity(RX_CAP), tracker: ui.terminal.InputTracker.new() }
+}
+
+fn poll_pane(mut pane: PaneSlot, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if pane.eof { return false }
+    let got = false
+    match proc_index(procs, pane.uid) {
+        .Some(pi) => {
+            loop {
+                pane.rx.clear()
+                let n = try {
+                    pty.Pty.read_within(mut procs[pi].proc, mut pane.rx, std.time.nanos(0u64))?
+                } catch {
+                    std.sys.IoError { .. } => break,
+                }
+                if n == 0u64 { break }
+                got = true
+                let acts: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+                pane.state.feed(pane.rx.view_of(), now, mut acts)
+                if acts.len() > 0u64 { let _ = dispatch(mut acts, mut pane, mut procs, sh, now) }
+                if pane.rx.len() < 8192u64 { break }
+            }
+            if pty.Pty.is_eof(procs[pi].proc) { pane.eof = true }
+        },
+        .None => { pane.eof = true },
+    }
+    let ticks: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    pane.state.tick(now, mut ticks)
+    if ticks.len() > 0u64 { let _ = dispatch(mut ticks, mut pane, mut procs, sh, now) }
+    got
+}
+
+fn feed_host(
+    mut pane: PaneSlot,
+    mut procs: Vec<ProcSlot>,
+    sh: ui.Window,
+    ev: ui.engine.HostEvent,
+    px: f32,
+    py: f32,
+    platform: ui.terminal.HostPlatform,
+    now: u64,
+) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let m: ui.terminal.CellMetrics = pane.state.metrics
+    let sz: vt.GridSize = pane.state.term.size()
+    let overlay_open: bool = !(pane.state.overlay is ui.terminal.Overlay.None)
+    let has_sel: bool = pane.state.selection is .Some(_)
+    let ctx: ui.terminal.InputContext = ui.terminal.InputContext { overlay_open, has_selection: has_sel, platform }
+    // Pointer events arrive in window points; the terminal expects pane-local points.
+    let local_ev: ui.engine.HostEvent = if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        ui.engine.HostEvent { a: (px * 16.0).to_i32(), b: (py * 16.0).to_i32(), ..ev }
+    } else {
+        ev
+    }
+    let maybe = ui.terminal.translate_host_event(local_ev, m, sz, px, py, ctx, "", mut pane.tracker)
+    if maybe is .Some(inp) {
+        let acts: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+        pane.state.handle_input(inp, now, mut acts)
+        if acts.len() > 0u64 { return dispatch(mut acts, mut pane, mut procs, sh, now) }
+    }
+    true
+}
+
+// ---- app state actions ------------------------------------------------------------------
+
+fn toggle_fullscreen(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
+    let r: u64 = ui.WindowHost.toggle_fullscreen(sh.host_handle())
+    if r != 0u64 { app.fullscreen = !app.fullscreen }
+}
+
+fn apply_font_pt(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64, next_pt: f32) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if next_pt == app.font_pt { return false }
+    app.font_pt = next_pt
+    app.metrics = measure_metrics(sh, ui.terminal.CellMetrics.default_mono(), next_pt, app.reg_face)
+    let _ = sync_active(mut app, mut procs, sh, now)
+    true
+}
+
+fn resize_pane(mut pane: PaneSlot, mut procs: Vec<ProcSlot>, w: f32, h: f32, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let acts: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    pane.state.handle_input(ui.terminal.PaneInput.Resize { width_pt: w, height_pt: h }, now, mut acts)
+    if acts.len() > 0u64 { return dispatch(mut acts, mut pane, mut procs, sh, now) }
+    true
+}
+
+fn resize_layout(mut tab: Tab, mut procs: Vec<ProcSlot>, node_id: u64, x: f32, y: f32, w: f32, h: f32, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if node_id >= tab.nodes.len() { return true }
+    let node: LNode = tab.nodes[node_id]
+    match node {
+        .Leaf { pane } => {
+            if pane < tab.panes.len() { return resize_pane(mut tab.panes[pane], mut procs, w, h, sh, now) }
+            true
+        },
+        .Split { axis, ratio, first, second } => {
+            if axis is .Cols {
+                let usable = w - DIV_W
+                if usable < 2.0 { return true }
+                let w1 = usable * ratio
+                if !resize_layout(mut tab, mut procs, first, x, y, w1, h, sh, now) { return false }
+                resize_layout(mut tab, mut procs, second, x + w1 + DIV_W, y, usable - w1, h, sh, now)
+            } else {
+                let usable = h - DIV_W
+                if usable < 2.0 { return true }
+                let h1 = usable * ratio
+                if !resize_layout(mut tab, mut procs, first, x, y, w, h1, sh, now) { return false }
+                resize_layout(mut tab, mut procs, second, x, y + h1 + DIV_W, w, usable - h1, sh, now)
+            }
+        },
+        .Dead => true,
+    }
+}
+
+fn sync_active(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if app.active_tab >= app.tabs.len() { return true }
+    let at = app.active_tab
+    let np = app.tabs[at].panes.len()
+    for i in 0..np {
+        app.tabs[at].panes[i].state.set_metrics(app.metrics, app.font_pt)
+    }
+    let root = app.tabs[at].root
+    let w = app.win_w
+    let bh = bar_h(app)
+    let h = app.win_h - bh
+    resize_layout(mut app.tabs[at], mut procs, root, 0.0, bh, w, h, sh, now)
+}
+
+fn App.poll_all(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let got = false
+    let nt = app.tabs.len()
+    for ti in 0..nt {
+        let np = app.tabs[ti].panes.len()
+        for pi in 0..np {
+            if poll_pane(mut app.tabs[ti].panes[pi], mut procs, sh, now) { got = true }
+        }
+    }
+    got
+}
+
+fn App.new_tab(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let w: f32 = app.win_w
+    let h: f32 = app.win_h - bar_h(app)
+    let (rows, cols) = initial_grid(app.metrics, w, h)
+    let uid = app.next_uid
+    let made_proc = try {
+        spawn_proc(uid, app.shell, app.cwd, rows, cols)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    procs.push(move made_proc)
+    app.next_uid = uid + 1u64
+    let pane = make_pane(sh, app.metrics, app.font_pt, app.reg_face, app.bold_face, app.italic_face, app.bold_italic_face, rows, cols, uid, app.theme_id, app.copy_on_select, app.cursor_blink)
+    let panes: Vec<PaneSlot> = Vec.new<PaneSlot>()
+    panes.push(move pane)
+    let nodes: Vec<LNode> = Vec.new<LNode>()
+    nodes.push(LNode.Leaf { pane: 0u64 })
+    app.tabs.push(Tab { panes, nodes, root: 0u64, active_pane: 0u64 })
+    app.active_tab = app.tabs.len() - 1u64
+    let _ = sync_active(mut app, mut procs, sh, now)
+    true
+}
+
+fn App.split_active(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64, axis: SplitAxis) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if app.active_tab >= app.tabs.len() { return false }
+    let (rows, cols) = initial_grid(app.metrics, app.win_w * 0.5, (app.win_h - bar_h(app)) * 0.5)
+    let uid = app.next_uid
+    let made_proc = try {
+        spawn_proc(uid, app.shell, app.cwd, rows, cols)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    procs.push(move made_proc)
+    app.next_uid = uid + 1u64
+    let pane = make_pane(sh, app.metrics, app.font_pt, app.reg_face, app.bold_face, app.italic_face, app.bold_italic_face, rows, cols, uid, app.theme_id, app.copy_on_select, app.cursor_blink)
+    let at = app.active_tab
+    let _ = Tab.split(mut app.tabs[at], axis, move pane)
+    let _ = sync_active(mut app, mut procs, sh, now)
+    true
+}
+
+fn Tab.collect_uids(tab: Tab) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new<u64>()
+    for i in 0..tab.panes.len() { out.push(tab.panes[i].uid) }
+    out
+}
+
+/// Returns true when the app should quit.
+fn App.close_active_pane(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if app.tabs.len() == 0u64 { return true }
+    let at = app.active_tab
+    let pane = app.tabs[at].active_pane
+    let (empty, uid) = Tab.close_pane(mut app.tabs[at], pane)
+    if empty {
+        let uids: Vec<u64> = Tab.collect_uids(app.tabs[at])
+        kill_uids(mut procs, uids)
+        match app.tabs.try_remove(at) {
+            .Some(t) => { let t2 = move t; let _ = t2 },
+            .None => {},
+        }
+        if app.tabs.len() == 0u64 { return true }
+        if app.active_tab >= app.tabs.len() { app.active_tab = app.tabs.len() - 1u64 }
+    } else if uid != NO_NODE {
+        kill_uid(mut procs, uid)
+    }
+    let _ = sync_active(mut app, mut procs, sh, now)
+    false
+}
+
+/// Returns true when the app should quit.
+fn App.close_tab(mut app: App, mut procs: Vec<ProcSlot>, i: u64, sh: ui.Window, now: u64) -> bool needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if i >= app.tabs.len() { return false }
+    let uids: Vec<u64> = Tab.collect_uids(app.tabs[i])
+    kill_uids(mut procs, uids)
+    match app.tabs.try_remove(i) {
+        .Some(t) => { let t2 = move t; let _ = t2 },
+        .None => {},
+    }
+    if app.tabs.len() == 0u64 { return true }
+    if app.active_tab > i { app.active_tab = app.active_tab - 1u64 }
+    if app.active_tab >= app.tabs.len() { app.active_tab = app.tabs.len() - 1u64 }
+    let _ = sync_active(mut app, mut procs, sh, now)
+    false
+}
+
+fn App.focus_dir(mut app: App, dir: u8) {
+    if app.active_tab >= app.tabs.len() { return }
+    let at = app.active_tab
+    let list: Vec<(u64, RectP)> = Vec.new<(u64, RectP)>()
+    let bh = bar_h(app)
+    collect_panes(app.tabs[at], app.tabs[at].root, 0.0, bh, app.win_w, app.win_h - bh, mut list)
+    let cur_pane = app.tabs[at].active_pane
+    let cx = 0.0f32
+    let cy = 0.0f32
+    let have_cur = false
+    for i in 0..list.len() {
+        if list[i].0 == cur_pane {
+            let r = list[i].1
+            cx = r.x + r.w * 0.5
+            cy = r.y + r.h * 0.5
+            have_cur = true
+        }
+    }
+    if !have_cur { return }
+    let best = cur_pane
+    let best_score = 0.0f32
+    let have_best = false
+    for i in 0..list.len() {
+        let p = list[i].0
+        if p == cur_pane { continue }
+        let r = list[i].1
+        let tx = r.x + r.w * 0.5
+        let ty = r.y + r.h * 0.5
+        let dx = tx - cx
+        let dy = ty - cy
+        let ok_best = have_best
+        let ok = if dir == 0u8 { dx < -1.0 } else if dir == 1u8 { dx > 1.0 } else if dir == 2u8 { dy < -1.0 } else { dy > 1.0 }
+        if ok {
+            let score = if dir <= 1u8 { (dx * dx) + (dy * dy) * 4.0 } else { (dy * dy) + (dx * dx) * 4.0 }
+            if !ok_best || score < best_score {
+                best = p
+                best_score = score
+                have_best = true
+            }
+        }
+    }
+    if have_best { app.tabs[at].active_pane = best }
+}
+
+fn kill_all_procs(move procs: Vec<ProcSlot>) needs { pty.PtySys, std.os.Libc } {
+    for ps in move procs {
+        let ProcSlot { proc, .. } = move ps
+        let _ = pty.Pty.kill_and_close(move proc)
+    }
+}
+
+// ---- draw -------------------------------------------------------------------------------
+
+fn draw_node(app: App, node_id: u64, bw: f32, bh: f32, mut v: ui.View<u8>) {
+    let at = app.active_tab
+    if at >= app.tabs.len() || node_id >= app.tabs[at].nodes.len() { return }
+    let node: LNode = app.tabs[at].nodes[node_id]
+    match node {
+        .Leaf { pane } => {
+            if pane < app.tabs[at].panes.len() {
+                v.col_at("pane", pane, ui.Box.fill(), { mut v =>
+                    ui.terminal.view_pane(app.tabs[at].panes[pane].state, mut v)
+                })
+            }
+        },
+        .Split { axis, ratio, first, second } => {
+            if axis is .Cols {
+                let usable = bw - DIV_W
+                if usable < 2.0 { return }
+                let w1 = usable * ratio
+                let w2 = usable - w1
+                v.row_at("split", node_id, ui.Box.fill(), { mut v =>
+                    v.col_at("cell", node_id * 4u64, ui.Box { w: .Fixed { pt: w1 }, h: .Fill }, { mut v =>
+                        draw_node(app, first, w1, bh, mut v)
+                    })
+                    let dst = v.style(ui.Style { bg: .Some(c_divider()) })
+                    v.rect("div", ui.Box { w: .Fixed { pt: DIV_W }, h: .Fill, style: dst })
+                    v.col_at("cell", node_id * 4u64 + 1u64, ui.Box { w: .Fixed { pt: w2 }, h: .Fill }, { mut v =>
+                        draw_node(app, second, w2, bh, mut v)
+                    })
+                })
+            } else {
+                let usable = bh - DIV_W
+                if usable < 2.0 { return }
+                let h1 = usable * ratio
+                let h2 = usable - h1
+                v.col_at("split", node_id, ui.Box.fill(), { mut v =>
+                    v.row_at("cell", node_id * 4u64, ui.Box { w: .Fill, h: .Fixed { pt: h1 } }, { mut v =>
+                        draw_node(app, first, bw, h1, mut v)
+                    })
+                    let dst = v.style(ui.Style { bg: .Some(c_divider()) })
+                    v.rect("div", ui.Box { w: .Fill, h: .Fixed { pt: DIV_W }, style: dst })
+                    v.row_at("cell", node_id * 4u64 + 1u64, ui.Box { w: .Fill, h: .Fixed { pt: h2 } }, { mut v =>
+                        draw_node(app, second, bw, h2, mut v)
+                    })
+                })
+            }
+        },
+        .Dead => {},
+    }
+}
+
+fn draw_icon_btn(mut v: ui.View<u8>, key: str, icon: str, hover: bool, app: App) {
+    let bg = if hover { c_tab_hover() } else { c_bar() }
+    let st = v.style(ui.Style { bg: .Some(bg) })
+    let ip = icon_font(app)
+    let bh = bar_h(app)
+    let cw = ctrl_w(app)
+    v.col(key, ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: bh }, style: st, align: .Center, justify: .Center }, { mut v =>
+        let ist = v.style(ui.Style { color: .Some(if hover { c_text() } else { c_muted() }), font: ui.Font.aligned(ip, app.reg_face, .Center) })
+        v.text_box("ic", icon, .Fixed { pt: ip * 1.2 }, .Hug, ist)
+    })
+}
+
+fn draw_chrome(app: App, mut v: ui.View<u8>) {
+    let bar_st = v.style(ui.Style { bg: .Some(c_bar()) })
+    let bh = bar_h(app)
+    let tw = tab_width(app)
+    let n = app.tabs.len()
+    let ip = icon_font(app)
+    let tf = bar_font(app)
+    let adv: f32 = if app.metrics.cell_w > 0.0 { app.metrics.cell_w * (tf / FONT_PT) } else { 7.0 }
+    let cw = ctrl_w(app)
+    v.row("tabbar", ui.Box { w: .Fill, h: .Fixed { pt: bh }, style: bar_st, gap: 0.0, align: .Center }, { mut v =>
+        v.spacer("bar_l", .Fixed { pt: BAR_LEFT }, .Fixed { pt: 1.0 })
+        for i in 0..n {
+            let active = i == app.active_tab
+            let x0 = tab_x(app, i)
+            let hover = app.ptr_y >= 0.0 && app.ptr_y < bh && app.ptr_x >= x0 && app.ptr_x < x0 + tw
+            let bg = if active { c_tab_active() } else if hover { c_tab_hover() } else { c_bar() }
+            let st = v.style(ui.Style { bg: .Some(bg) })
+            let pad_x = 6.0 + tf * 0.35
+            v.row_ix(i, ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: bh }, style: st, gap: tf * 0.35, align: .Center, pad: ui.Insets.xy(pad_x, 0.0) }, { mut v =>
+                let ist = v.style(ui.Style { color: .Some(if active { c_accent() } else { c_muted() }), font: ui.Font.aligned(tf * 1.15, app.reg_face, .Left) })
+                v.text_box("tab_ic", "\u{f120}", .Fixed { pt: tf * 1.55 }, .Hug, ist)
+                let raw = tab_label(app, i)
+                let room = tw - pad_x * 2.0 - tf * 1.55 - tf * 1.5 - tf * 0.8
+                let cols: u64 = if room > adv { (room / adv).to_u64() } else { 2u64 }
+                let shown = ui.tokens.fit(raw, cols, .Right)
+                let txst = v.style(ui.Style { color: .Some(if active { c_text() } else { c_muted() }), font: ui.Font.aligned(tf, app.reg_face, .Left), text_trim: .Cap })
+                v.text_box("tab_title", shown, .Fill, .Hug, txst)
+                let clst = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font.aligned(ip * 0.95, app.reg_face, .Left) })
+                v.text_box("tab_close", "\u{f00d}", .Fixed { pt: ip * 1.1 }, .Hug, clst)
+            })
+            v.spacer("tab_gap", .Fixed { pt: TAB_GAP }, .Fixed { pt: 1.0 })
+        }
+        v.spacer("bar_fill", .Fill, .Fixed { pt: 1.0 })
+        draw_icon_btn(mut v, "btn_cols", "\u{eb56}", ptr_in_btn(app, 0u64), app)
+        v.spacer("bar_r1", .Fixed { pt: CTRL_GAP }, .Fixed { pt: 1.0 })
+        draw_icon_btn(mut v, "btn_rows", "\u{eb57}", ptr_in_btn(app, 1u64), app)
+        v.spacer("bar_r2", .Fixed { pt: CTRL_GAP }, .Fixed { pt: 1.0 })
+        draw_icon_btn(mut v, "btn_plus", "\u{f067}", ptr_in_btn(app, 2u64), app)
+        v.spacer("bar_r3", .Fixed { pt: CTRL_GAP }, .Fixed { pt: 1.0 })
+        draw_icon_btn(mut v, "btn_set", "\u{f013}", ptr_in_btn(app, 3u64) || app.settings_open, app)
+        v.spacer("bar_r4", .Fixed { pt: CTRL_GAP }, .Fixed { pt: 1.0 })
+        let fs_icon = if app.fullscreen { "\u{f066}" } else { "\u{f0b2}" }
+        draw_icon_btn(mut v, "btn_fs", fs_icon, ptr_in_btn(app, 4u64), app)
+        v.spacer("bar_r5", .Fixed { pt: CTRL_GAP }, .Fixed { pt: 1.0 })
+        draw_icon_btn(mut v, "btn_quit", "\u{f011}", ptr_in_btn(app, 5u64), app)
+        v.spacer("bar_rr", .Fixed { pt: BAR_RIGHT }, .Fixed { pt: 1.0 })
+    })
+}
+
+// ---- settings page ----------------------------------------------------------------------
+
+fn set_font(app: App) -> f32 {
+    if app.font_pt > 22.0 { 22.0 } else { app.font_pt }
+}
+
+fn set_row_h(app: App) -> f32 {
+    let h = set_font(app) * 2.35
+    if h < 34.0 { 34.0 } else if h > 48.0 { 48.0 } else { h }
+}
+
+fn set_panel_w(app: App) -> f32 {
+    let avail = app.win_w - 32.0
+    if avail > 640.0 { 640.0 } else { avail }
+}
+
+fn set_panel_x(app: App) -> f32 { (app.win_w - set_panel_w(app)) * 0.5 }
+fn set_panel_y(app: App) -> f32 { bar_h(app) + 16.0 }
+fn set_right_x(app: App) -> f32 { set_panel_x(app) + set_panel_w(app) - 16.0 }
+
+fn set_btn_w(app: App) -> f32 {
+    let w = set_row_h(app) * 1.15
+    if w < 38.0 { 38.0 } else { w }
+}
+
+fn set_val_w(app: App) -> f32 {
+    let w = set_row_h(app) * 2.6
+    if w < 86.0 { 86.0 } else { w }
+}
+
+fn set_sc_w(app: App) -> f32 {
+    let w = set_val_w(app) * 1.7
+    if w > 300.0 { 300.0 } else { w }
+}
+
+fn set_left_btn_x(app: App) -> f32 {
+    set_right_x(app) - set_btn_w(app) - 8.0 - set_val_w(app) - 8.0 - set_btn_w(app)
+}
+
+fn set_val_x(app: App) -> f32 { set_left_btn_x(app) + set_btn_w(app) + 8.0 }
+fn set_right_btn_x(app: App) -> f32 { set_right_x(app) - set_btn_w(app) }
+
+/// 0 none, 1 font -, 2 font +, 3 font reset, 4 theme prev, 5 theme next,
+/// 6 cursor blink toggle, 7 copy-on-select toggle, 100+id shortcut binding.
+fn settings_hit(app: App, px: f32, py: f32) -> u8 {
+    let sw = set_panel_w(app)
+    let x0 = set_panel_x(app)
+    if px < x0 || px > x0 + sw { return 0u8 }
+    let y0 = set_panel_y(app)
+    if py < y0 { return 0u8 }
+    let rh = set_row_h(app)
+    let row = ((py - y0) / rh).to_i64()
+    if row < 0 { return 0u8 }
+    let r = row.to_u64()
+    let lx = set_left_btn_x(app)
+    let vx = set_val_x(app)
+    let rx = set_right_btn_x(app)
+    let bw = set_btn_w(app)
+    let vw = set_val_w(app)
+    let tr = set_right_x(app) - vw
+    if r == 1u64 {
+        if px >= lx && px < lx + bw { return 1u8 }
+        if px >= vx && px < vx + vw { return 3u8 }
+        if px >= rx && px < rx + bw { return 2u8 }
+    } else if r == 2u64 {
+        if px >= lx && px < lx + bw { return 4u8 }
+        if px >= vx && px < vx + vw { return 5u8 }
+        if px >= rx && px < rx + bw { return 5u8 }
+    } else if r == 3u64 {
+        if px >= tr && px < set_right_x(app) { return 6u8 }
+    } else if r == 4u64 {
+        if px >= tr && px < set_right_x(app) { return 7u8 }
+    } else if r >= 6u64 && r < 6u64 + app.shortcuts.len() {
+        let id: u64 = r - 6u64
+        let scw: f32 = set_sc_w(app)
+        let sright: f32 = set_right_x(app)
+        if px >= sright - scw && px < sright { return 100u8 + id.to_u8() }
+    }
+    0u8
+}
+
+fn draw_set_btn(mut v: ui.View<u8>, key: str, label: str, w: f32, active: bool, app: App) {
+    let bh = set_row_h(app) - 8.0
+    let bg = if active { c_accent() } else { c_tab_active() }
+    let st = v.style(ui.Style { bg: .Some(bg), clip_children: true })
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: bh }, style: st, align: .Center, justify: .Center }, { mut v =>
+        let tst = v.style(ui.Style { color: .Some(if active { c_pane_bg() } else { c_text() }), font: ui.Font.aligned(set_font(app) * 0.9, app.reg_face, .Center) })
+        v.text_box("t", label, .Fill, .Hug, tst)
+    })
+}
+
+fn draw_set_row(mut v: ui.View<u8>, key: str, label: str, app: App, body: |mut ui.View<u8>| -> ()) {
+    let rh = set_row_h(app)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center, gap: 8.0 }, { mut v =>
+        let lst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(set_font(app), app.reg_face, .Left) })
+        v.text_box("label", label, .Fill, .Hug, lst)
+        body(mut v)
+    })
+}
+
+fn draw_settings(app: App, mut v: ui.View<u8>) {
+    let root_st = v.style(ui.Style { bg: .Some(c_pane_bg()), clip_children: true })
+    v.col("settings", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
+        v.spacer("s_top", .Fixed { pt: 1.0 }, .Fixed { pt: 16.0 })
+        v.row("s_center", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+            v.spacer("s_l", .Fixed { pt: set_panel_x(app) }, .Fixed { pt: 1.0 })
+            let pst = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0) })
+            v.col("s_panel", ui.Box { w: .Fixed { pt: set_panel_w(app) }, h: .Fill, style: pst, gap: 0.0 }, { mut v =>
+                let rh = set_row_h(app)
+                let sf = set_font(app)
+                v.row("s_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center, gap: 8.0 }, { mut v =>
+                    let hst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 1.15, app.reg_face, .Left) })
+                    v.text_box("title", "Configurações", .Fill, .Hug, hst)
+                    let hint_txt: str = if app.capture_action >= 0i64 { "Pressione tecla/roda" } else { "Esc fecha" }
+                    let hint_st = v.style(ui.Style { color: .Some(if app.capture_action >= 0i64 { c_accent() } else { c_muted() }), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Right) })
+                    v.text_box("hint", hint_txt, .Fixed { pt: set_sc_w(app) }, .Hug, hint_st)
+                })
+                draw_set_row(mut v, "s_font", "Tamanho da fonte", app, { mut v =>
+                    draw_set_btn(mut v, "s_fminus", "-", set_btn_w(app), false, app)
+                    let val_st = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(set_font(app) * 0.95, app.reg_face, .Center) })
+                    v.text_box("s_fval", "${app.font_pt.to_i32()} pt", .Fixed { pt: set_val_w(app) }, .Hug, val_st)
+                    draw_set_btn(mut v, "s_fplus", "+", set_btn_w(app), false, app)
+                })
+                draw_set_row(mut v, "s_theme", "Tema", app, { mut v =>
+                    draw_set_btn(mut v, "s_tprev", "<", set_btn_w(app), false, app)
+                    let val_st = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(set_font(app) * 0.95, app.reg_face, .Center) })
+                    v.text_box("s_tval", theme_name(app.theme_id), .Fixed { pt: set_val_w(app) }, .Hug, val_st)
+                    draw_set_btn(mut v, "s_tnext", ">", set_btn_w(app), false, app)
+                })
+                draw_set_row(mut v, "s_blink", "Cursor piscando", app, { mut v =>
+                    let lbl = if app.cursor_blink { "Ligado" } else { "Desligado" }
+                    draw_set_btn(mut v, "s_blink_t", lbl, set_val_w(app), app.cursor_blink, app)
+                })
+                draw_set_row(mut v, "s_copy", "Copiar ao selecionar", app, { mut v =>
+                    let lbl = if app.copy_on_select { "Ligado" } else { "Desligado" }
+                    draw_set_btn(mut v, "s_copy_t", lbl, set_val_w(app), app.copy_on_select, app)
+                })
+                v.row("s_sc_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center }, { mut v =>
+                    let shst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf, app.reg_face, .Left) })
+                    v.text_box("s_sc_title", "Atalhos (clique para alterar)", .Fill, .Hug, shst)
+                })
+                for i in 0..app.shortcuts.len() {
+                    draw_set_row(mut v, "s_sc", shortcut_name(i), app, { mut v =>
+                        let capturing: bool = app.capture_action == i.to_i64()
+                        let lbl: str = if capturing { "Aguardando...".clone() } else { shortcut_label(app.shortcuts[i]) }
+                        draw_set_btn(mut v, "s_sc_btn", lbl, set_sc_w(app), capturing, app)
+                    })
+                }
+                let note_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Left) })
+                v.text_box("s_note", "Clique num atalho e pressione tecla ou roda · Esc cancela", .Fill, .Hug, note_st)
+                v.text_box("s_note2", "Teclado fixo: Ctrl+= / Ctrl+- / Ctrl+0", .Fill, .Hug, note_st)
+            })
+            v.spacer("s_r", .Fill, .Fixed { pt: 1.0 })
+        })
+    })
+}
+
+fn draw(app: App, mut v: ui.View<u8>) {
+    let root_st = v.style(ui.Style { bg: .Some(c_pane_bg()), clip_children: true })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
+        draw_chrome(app, mut v)
+        v.col("content", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(c_pane_bg()), clip_children: true }) }, { mut v =>
+            if app.settings_open {
+                draw_settings(app, mut v)
+            } else if app.active_tab < app.tabs.len() {
+                let bh = bar_h(app)
+                draw_node(app, app.tabs[app.active_tab].root, app.win_w, app.win_h - bh, mut v)
+            }
+        })
+    })
+}
+
+fn on(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> {
+    move cmds
+}
+
+// ---- entry ------------------------------------------------------------------------------
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv,
+        std.sys.FsSys,
+        std.sys.SystemFs,
+        std.sys.SystemStdio,
+        std.sys.SystemProcess,
+        std.sys.Clock.Live,
+        std.sys.Poll.Live,
+        std.sys.Random.Live,
+        std.os.Libc,
+        pty.PtySys,
+        ui.WindowHost,
+    } {
+        let platform: ui.terminal.HostPlatform = ui.terminal.HostPlatform.current()
+        let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
+        let win_w0: f32 = DEFAULT_COLS.to_f32() * defaults.cell_w + defaults.pad_x * 2.0
+        let win_h0: f32 = DEFAULT_ROWS.to_f32() * defaults.cell_h + defaults.pad_y * 2.0 + bar_h_for(FONT_PT)
+        let surface: ui.SurfaceMode = ui.SurfaceMode.FloatingPanel {
+            start_hidden: true,
+            focus: ui.PanelFocus.Activating,
+            ignores_mouse: false,
+            min_w_pt: 420.0,
+            min_h_pt: 260.0,
+        }
+        let sh: ui.Window = ui.Window.open(win_w0, win_h0, DEFAULT_TITLE, ui.tokens.Theme.Dark, surface)
+        if !sh.is_open() {
+            return 2u8
+        }
+        let (reg_face, bold_face, italic_face, bold_italic_face) = bind_fonts(mut sh)
+        let metrics0: ui.terminal.CellMetrics = measure_metrics(sh, defaults, FONT_PT, reg_face)
+        let win_w: f32 = ceil_u32(DEFAULT_COLS.to_f32() * metrics0.cell_w + metrics0.pad_x * 2.0).to_f32()
+        let win_h: f32 = ceil_u32(DEFAULT_ROWS.to_f32() * metrics0.cell_h + metrics0.pad_y * 2.0 + bar_h_for(FONT_PT)).to_f32()
+        sh.set_logical_size(win_w.to_u32(), win_h.to_u32())
+        let shell: str = std.sys.Env.var("SHELL") ?? "/bin/bash"
+        let cwd: str = std.sys.Env.var("HOME") ?? ""
+        let procs: Vec<ProcSlot> = Vec.new<ProcSlot>()
+        let app: App = App {
+            tabs: Vec.new<Tab>(),
+            active_tab: 0u64,
+            font_pt: FONT_PT,
+            reg_face,
+            bold_face,
+            italic_face,
+            bold_italic_face,
+            metrics: metrics0,
+            win_w,
+            win_h,
+            shell,
+            cwd,
+            ptr_x: -1.0,
+            ptr_y: -1.0,
+            next_uid: 1u64,
+            fullscreen: false,
+            wheel_accum: 0.0,
+            settings_open: false,
+            theme_id: 0u8,
+            copy_on_select: false,
+            cursor_blink: true,
+            shortcuts: default_shortcuts(),
+            capture_action: -1i64,
+        }
+        load_prefs(mut app)
+        if app.font_pt != FONT_PT {
+            app.metrics = measure_metrics(sh, defaults, app.font_pt, reg_face)
+        }
+        let started: bool = app.new_tab(mut procs, sh, std.sys.Clock.now())
+        if !started {
+            kill_all_procs(move procs)
+            sh.close()
+            return 1u8
+        }
+        let _ = sync_active(mut app, mut procs, sh, std.sys.Clock.now())
+        sh.set_visible(true)
+
+        let scene: ui.Scene<u8> = ui.Scene.open<u8>(1024u64, win_w, win_h)
+        scene.prefer(ui.MotionPref.Instant)
+        let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+            EVENT_CAP,
+            ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 },
+        )
+        let drag_tab: i64 = -1i64
+        let drag_div_node: u64 = NO_NODE
+        let drag_div_axis: SplitAxis = .Cols
+        let drag_div_origin: f32 = 0.0
+        let drag_div_span: f32 = 1.0
+        let quit = false
+        let first_frame = true
+        let dirty = true
+        while !quit {
+            let now: u64 = std.sys.Clock.now()
+            let got_data: bool = app.poll_all(mut procs, sh, now)
+
+            // Close the active pane when its process ended.
+            if app.active_tab < app.tabs.len() {
+                let at = app.active_tab
+                let ap = app.tabs[at].active_pane
+                if ap < app.tabs[at].panes.len() && app.tabs[at].panes[ap].eof {
+                    if app.close_active_pane(mut procs, sh, now) { quit = true; break }
+                    dirty = true
+                }
+            }
+
+            let need_draw = dirty || first_frame || got_data
+            if app.active_tab < app.tabs.len() {
+                let at = app.active_tab
+                let np = app.tabs[at].panes.len()
+                for i in 0..np {
+                    if app.tabs[at].panes[i].state.has_pending_snapshot() {
+                        app.tabs[at].panes[i].state.flush_snapshot()
+                        need_draw = true
+                    }
+                    if app.tabs[at].panes[i].state.dirty { need_draw = true }
+                }
+            }
+            if need_draw && !quit {
+                dirty = false
+                first_frame = false
+                if app.active_tab < app.tabs.len() {
+                    let at = app.active_tab
+                    let np = app.tabs[at].panes.len()
+                    for i in 0..np { app.tabs[at].panes[i].state.dirty = false }
+                }
+                scene.invalidate()
+                let kind: ui.engine.FrameKind = scene.step_host_with(app, mut sh, draw)
+                if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
+                    let _ = sh.present(mut scene, kind, scene.wants_frame())
+                }
+                if app.active_tab < app.tabs.len() {
+                    let at = app.active_tab
+                    let np = app.tabs[at].panes.len()
+                    for i in 0..np { app.tabs[at].panes[i].state.mark_presented() }
+                }
+            }
+            if quit { break }
+
+            let wait_ms: u64 = if got_data { 0u64 } else { 4u64 }
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, EVENT_CAP)
+            let count: u64 = sh.poll(wait_ms, mut into)
+            let idx: u64 = 0u64
+            while idx < count && !quit {
+                let ev: ui.engine.HostEvent = ev_buf.get(idx)
+                idx += 1u64
+                let now_ev: u64 = std.sys.Clock.now()
+                if ev.kind == ui.engine.EV_QUIT {
+                    quit = true
+                    break
+                }
+                if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+                    app.ptr_x = ev.a.to_f32() / 16.0
+                    app.ptr_y = ev.b.to_f32() / 16.0
+                }
+                if ev.kind == ui.engine.EV_RESIZE {
+                    let nw: f32 = ev.a.to_f32() / 16.0
+                    let nh: f32 = ev.b.to_f32() / 16.0
+                    if nw > 0.0 && nh > 0.0 {
+                        app.win_w = nw
+                        app.win_h = nh
+                        scene.input_with(mut app, ui.Input.Resize { width: nw, height: nh }, draw, on)
+                        let _ = sync_active(mut app, mut procs, sh, now_ev)
+                        dirty = true
+                    }
+                    continue
+                }
+                if ev.kind == ui.engine.EV_DOWN {
+                    let px = app.ptr_x
+                    let py = app.ptr_y
+                    let left = ui.engine.button_from_mods(ev.mods) is ui.Button.Left
+                    let consumed = false
+                    if left {
+                        let edges: u32 = 0u32
+                        if px <= EDGE_PT { edges |= 4u32 } else if px >= app.win_w - EDGE_PT { edges |= 8u32 }
+                        if py >= app.win_h - EDGE_PT { edges |= 2u32 }
+                        if edges != 0u32 {
+                            let _ = ui.WindowHost.begin_resize(sh.host_handle(), edges)
+                            consumed = true
+                        } else if py < bar_h(app) {
+                            let hit: ChromeHit = hit_chrome(app, px, py)
+                            if hit.kind == 1u8 {
+                                if hit.tab < app.tabs.len() {
+                                    app.active_tab = hit.tab
+                                    drag_tab = hit.tab.to_i64()
+                                    let _ = sync_active(mut app, mut procs, sh, now_ev)
+                                    dirty = true
+                                }
+                            } else if hit.kind == 2u8 {
+                                if app.close_tab(mut procs, hit.tab, sh, now_ev) { quit = true }
+                                dirty = true
+                            } else if hit.kind == 3u8 {
+                                let _ = app.split_active(mut procs, sh, now_ev, SplitAxis.Cols)
+                                dirty = true
+                            } else if hit.kind == 4u8 {
+                                let _ = app.split_active(mut procs, sh, now_ev, SplitAxis.Rows)
+                                dirty = true
+                            } else if hit.kind == 5u8 {
+                                let _ = app.new_tab(mut procs, sh, now_ev)
+                                dirty = true
+                            } else if hit.kind == 6u8 {
+                                app.settings_open = !app.settings_open
+                                app.capture_action = -1i64
+                                dirty = true
+                            } else if hit.kind == 7u8 {
+                                toggle_fullscreen(mut app, sh)
+                                dirty = true
+                            } else if hit.kind == 8u8 {
+                                quit = true
+                            } else {
+                                let _ = ui.WindowHost.begin_move(sh.host_handle())
+                            }
+                            consumed = true
+                        } else if app.settings_open {
+                            let shity = settings_hit(app, px, py)
+                            if shity >= 100u8 {
+                                let sid: u64 = (shity - 100u8).to_u64()
+                                if sid < app.shortcuts.len() {
+                                    if app.capture_action == sid.to_i64() {
+                                        app.capture_action = -1i64
+                                    } else {
+                                        app.capture_action = sid.to_i64()
+                                    }
+                                    dirty = true
+                                }
+                            } else if shity == 0u8 {
+                                app.capture_action = -1i64
+                            } else if shity == 1u8 {
+                                app.capture_action = -1i64
+                                let next_pt: f32 = clamp_font_size(app.font_pt - 1.0)
+                                if apply_font_pt(mut app, mut procs, sh, now_ev, next_pt) { dirty = true; save_prefs(app) }
+                            } else if shity == 2u8 {
+                                app.capture_action = -1i64
+                                let next_pt: f32 = clamp_font_size(app.font_pt + 1.0)
+                                if apply_font_pt(mut app, mut procs, sh, now_ev, next_pt) { dirty = true; save_prefs(app) }
+                            } else if shity == 3u8 {
+                                app.capture_action = -1i64
+                                if apply_font_pt(mut app, mut procs, sh, now_ev, FONT_PT) { dirty = true; save_prefs(app) }
+                            } else if shity == 4u8 {
+                                app.capture_action = -1i64
+                                app.theme_id = if app.theme_id == 0u8 { THEME_COUNT - 1u8 } else { app.theme_id - 1u8 }
+                                app.apply_prefs()
+                                save_prefs(app)
+                                dirty = true
+                            } else if shity == 5u8 {
+                                app.capture_action = -1i64
+                                app.theme_id = (app.theme_id + 1u8) % THEME_COUNT
+                                app.apply_prefs()
+                                save_prefs(app)
+                                dirty = true
+                            } else if shity == 6u8 {
+                                app.capture_action = -1i64
+                                app.cursor_blink = !app.cursor_blink
+                                app.apply_prefs()
+                                save_prefs(app)
+                                dirty = true
+                            } else if shity == 7u8 {
+                                app.capture_action = -1i64
+                                app.copy_on_select = !app.copy_on_select
+                                app.apply_prefs()
+                                save_prefs(app)
+                                dirty = true
+                            }
+                            consumed = true
+                        } else if app.active_tab < app.tabs.len() {
+                            let at = app.active_tab
+                            let root = app.tabs[at].root
+                            let bh = app.win_h - bar_h(app)
+                            if hit_divider(app.tabs[at], root, 0.0, bar_h(app), app.win_w, bh, px, py) is .Some(h) {
+                                drag_div_node = h.0
+                                drag_div_axis = h.1
+                                drag_div_origin = h.2
+                                drag_div_span = h.3
+                                consumed = true
+                            }
+                        }
+                    }
+                    if !consumed && app.active_tab < app.tabs.len() {
+                        let at = app.active_tab
+                        let root = app.tabs[at].root
+                        let bh = app.win_h - bar_h(app)
+                        if hit_pane(app.tabs[at], root, 0.0, bar_h(app), app.win_w, bh, px, py) is .Some(h) {
+                            let pane = h.0
+                            if pane < app.tabs[at].panes.len() {
+                                app.tabs[at].active_pane = pane
+                                let ev_m: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ev, ..ev }
+                                let _ = feed_host(mut app.tabs[at].panes[pane], mut procs, sh, ev_m, px - h.1.x, py - h.1.y, platform, now_ev)
+                                dirty = true
+                            }
+                        }
+                    }
+                    continue
+                }
+                if ev.kind == ui.engine.EV_MOVE {
+                    let px = app.ptr_x
+                    let py = app.ptr_y
+                    let consumed = false
+                    if drag_tab >= 0i64 {
+                        let n = app.tabs.len()
+                        if n > 1u64 {
+                            let tw = tab_width(app)
+                            let raw = ((px - BAR_LEFT) / (tw + TAB_GAP)).to_i64()
+                            let target: u64 = if raw < 0 { 0u64 } else if raw.to_u64() >= n { n - 1u64 } else { raw.to_u64() }
+                            let dt: u64 = drag_tab.to_u64()
+                            while dt < target {
+                                app.tabs.swap(dt, dt + 1u64)
+                                dt += 1u64
+                                dirty = true
+                            }
+                            while dt > target {
+                                app.tabs.swap(dt - 1u64, dt)
+                                dt -= 1u64
+                                dirty = true
+                            }
+                            drag_tab = dt.to_i64()
+                            app.active_tab = dt
+                        }
+                        consumed = true
+                    } else if drag_div_node != NO_NODE {
+                        if app.active_tab < app.tabs.len() {
+                            let at = app.active_tab
+                            if drag_div_node < app.tabs[at].nodes.len() {
+                                let p: f32 = if drag_div_axis is .Cols { px } else { py }
+                                let ratio = (p - drag_div_origin) / drag_div_span
+                                let clamped: f32 = if ratio < MIN_RATIO { MIN_RATIO } else if ratio > MAX_RATIO { MAX_RATIO } else { ratio }
+                                match app.tabs[at].nodes[drag_div_node] {
+                                    .Split { axis, ratio: _, first, second } => {
+                                        app.tabs[at].nodes[drag_div_node] = LNode.Split { axis, ratio: clamped, first, second }
+                                    },
+                                    _ => {},
+                                }
+                                let _ = sync_active(mut app, mut procs, sh, now_ev)
+                                dirty = true
+                            }
+                        }
+                        consumed = true
+                    }
+                    if !consumed && app.active_tab < app.tabs.len() {
+                        let at = app.active_tab
+                        let root = app.tabs[at].root
+                        let bh = app.win_h - bar_h(app)
+                        if hit_pane(app.tabs[at], root, 0.0, bar_h(app), app.win_w, bh, px, py) is .Some(h) {
+                            let pane = h.0
+                            if pane < app.tabs[at].panes.len() {
+                                let ev_m: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ev, ..ev }
+                                let _ = feed_host(mut app.tabs[at].panes[pane], mut procs, sh, ev_m, px - h.1.x, py - h.1.y, platform, now_ev)
+                            }
+                        }
+                    }
+                    if py < bar_h(app) { dirty = true }
+                    continue
+                }
+                if ev.kind == ui.engine.EV_UP {
+                    let handled = drag_tab >= 0i64 || drag_div_node != NO_NODE || app.settings_open
+                    drag_tab = -1i64
+                    drag_div_node = NO_NODE
+                    if !handled && app.active_tab < app.tabs.len() {
+                        let at = app.active_tab
+                        let root = app.tabs[at].root
+                        let bh = app.win_h - bar_h(app)
+                        let px = app.ptr_x
+                        let py = app.ptr_y
+                        if hit_pane(app.tabs[at], root, 0.0, bar_h(app), app.win_w, bh, px, py) is .Some(h) {
+                            let pane = h.0
+                            if pane < app.tabs[at].panes.len() {
+                                let ev_m: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ev, ..ev }
+                                let _ = feed_host(mut app.tabs[at].panes[pane], mut procs, sh, ev_m, px - h.1.x, py - h.1.y, platform, now_ev)
+                            }
+                        }
+                    }
+                    continue
+                }
+                if ev.kind == ui.engine.EV_SCROLL {
+                    let flags: u8 = shortcut_flags(ev, platform)
+                    if app.capture_action >= 0i64 && ev.b != 0i32 {
+                        let idx: u64 = app.capture_action.to_u64()
+                        if idx < app.shortcuts.len() {
+                            let kind: u8 = if ev.b > 0i32 { 1u8 } else { 2u8 }
+                            app.shortcuts[idx] = Shortcut { kind, key: 0i32, mods: flags }
+                            app.capture_action = -1i64
+                            app.wheel_accum = 0.0
+                            save_prefs(app)
+                            dirty = true
+                        }
+                        continue
+                    }
+                    let dir_kind: u8 = if ev.b > 0i32 { 1u8 } else if ev.b < 0i32 { 2u8 } else { 0u8 }
+                    let zoom_step = 0i8
+                    if dir_kind != 0u8 && app.shortcuts.len() >= 2u64 {
+                        let sc_in: Shortcut = app.shortcuts[0]
+                        let sc_out: Shortcut = app.shortcuts[1]
+                        if sc_in.kind == dir_kind && sc_in.mods == flags {
+                            zoom_step = 1i8
+                        } else if sc_out.kind == dir_kind && sc_out.mods == flags {
+                            zoom_step = -1i8
+                        }
+                    }
+                    if zoom_step != 0i8 {
+                        let mag: f32 = if ev.b < 0i32 { (-ev.b).to_f32() } else { ev.b.to_f32() }
+                        app.wheel_accum = app.wheel_accum + mag
+                        if app.wheel_accum >= 300.0 {
+                            app.wheel_accum = 0.0
+                            let next_pt: f32 = clamp_font_size(app.font_pt + zoom_step.to_f32())
+                            if apply_font_pt(mut app, mut procs, sh, now_ev, next_pt) { dirty = true; save_prefs(app) }
+                        }
+                        continue
+                    }
+                    app.wheel_accum = 0.0
+                    if !app.settings_open && app.active_tab < app.tabs.len() {
+                        let at = app.active_tab
+                        let root = app.tabs[at].root
+                        let bh = app.win_h - bar_h(app)
+                        let px = app.ptr_x
+                        let py = app.ptr_y
+                        if hit_pane(app.tabs[at], root, 0.0, bar_h(app), app.win_w, bh, px, py) is .Some(h) {
+                            let pane = h.0
+                            if pane < app.tabs[at].panes.len() {
+                                let ev_m: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ev, ..ev }
+                                let _ = feed_host(mut app.tabs[at].panes[pane], mut procs, sh, ev_m, px - h.1.x, py - h.1.y, platform, now_ev)
+                            }
+                        }
+                    }
+                    continue
+                }
+                if ev.kind == ui.engine.EV_KEY {
+                    let km = ui.terminal.mods_from_host_for(ev.mods, platform)
+                    let raw = ev.a
+                    let lc = if raw >= 65i32 && raw <= 90i32 { raw + 32i32 } else { raw }
+                    let zk = zoom_key(ev, platform)
+                    let consumed = false
+                    if app.capture_action >= 0i64 {
+                        let repeat: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
+                        if !repeat {
+                            if raw == ui.engine.HOST_KEY_ESCAPE {
+                                app.capture_action = -1i64
+                                dirty = true
+                            } else {
+                                let idx: u64 = app.capture_action.to_u64()
+                                if idx < app.shortcuts.len() {
+                                    app.shortcuts[idx] = Shortcut { kind: 0u8, key: normalize_key(raw), mods: shortcut_flags(ev, platform) }
+                                    app.capture_action = -1i64
+                                    save_prefs(app)
+                                    dirty = true
+                                }
+                            }
+                        }
+                        consumed = true
+                    } else if app.settings_open && raw == ui.engine.HOST_KEY_ESCAPE {
+                        app.settings_open = false
+                        app.capture_action = -1i64
+                        dirty = true
+                        consumed = true
+                    } else {
+                        let act: i64 = match_shortcut_key(app, ev, platform)
+                        if act >= 0i64 {
+                            let res = run_action(mut app, mut procs, sh, now_ev, act)
+                            consumed = res.0
+                            if res.0 { dirty = true }
+                            if res.1 { quit = true }
+                        } else if zk != 0i8 {
+                            let want: f32 = if zk == 1i8 { app.font_pt + 1.0 } else if zk == -1i8 { app.font_pt - 1.0 } else { FONT_PT }
+                            let next_pt: f32 = clamp_font_size(want)
+                            if apply_font_pt(mut app, mut procs, sh, now_ev, next_pt) { dirty = true; save_prefs(app) }
+                            consumed = true
+                        } else if km.ctrl && km.shift && !km.alt && !km.super_key && raw == 9i32 {
+                            let n = app.tabs.len()
+                            if n > 1u64 {
+                                let cur = app.active_tab
+                                app.active_tab = if cur == 0u64 { n - 1u64 } else { cur - 1u64 }
+                                let _ = sync_active(mut app, mut procs, sh, now_ev)
+                                dirty = true
+                            }
+                            consumed = true
+                        } else if km.ctrl && !km.shift && !km.alt && !km.super_key && raw == 9i32 {
+                            let n = app.tabs.len()
+                            if n > 1u64 {
+                                app.active_tab = (app.active_tab + 1u64) % n
+                                let _ = sync_active(mut app, mut procs, sh, now_ev)
+                                dirty = true
+                            }
+                            consumed = true
+                        } else if km.ctrl && km.alt && !km.shift && !km.super_key {
+                            if raw == ui.engine.HOST_KEY_LEFT { app.focus_dir(0u8); consumed = true }
+                            else if raw == ui.engine.HOST_KEY_RIGHT { app.focus_dir(1u8); consumed = true }
+                            else if raw == ui.engine.HOST_KEY_UP { app.focus_dir(2u8); consumed = true }
+                            else if raw == ui.engine.HOST_KEY_DOWN { app.focus_dir(3u8); consumed = true }
+                        }
+                    }
+                    if !consumed && !app.settings_open && app.active_tab < app.tabs.len() {
+                        let at = app.active_tab
+                        let ap = app.tabs[at].active_pane
+                        if ap < app.tabs[at].panes.len() {
+                            let ev_m: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ev, ..ev }
+                            let _ = feed_host(mut app.tabs[at].panes[ap], mut procs, sh, ev_m, 0.0, 0.0, platform, now_ev)
+                        }
+                    }
+                    continue
+                }
+                if ev.kind == ui.engine.EV_TEXT {
+                    let repeat: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
+                    if app.capture_action >= 0i64 {
+                        if !repeat {
+                            let idx: u64 = app.capture_action.to_u64()
+                            if idx < app.shortcuts.len() {
+                                app.shortcuts[idx] = Shortcut { kind: 0u8, key: normalize_key(ev.b), mods: shortcut_flags(ev, platform) }
+                                app.capture_action = -1i64
+                                save_prefs(app)
+                                dirty = true
+                            }
+                        }
+                        continue
+                    }
+                    if !app.settings_open {
+                        let pflags: u8 = shortcut_flags(ev, platform)
+                        let pact: i64 = match_shortcut_plain(app, ev.b, pflags)
+                        if pact >= 0i64 {
+                            let res = run_action(mut app, mut procs, sh, now_ev, pact)
+                            if res.0 {
+                                dirty = true
+                                if res.1 { quit = true }
+                                continue
+                            }
+                        }
+                    }
+                }
+                if !app.settings_open && app.active_tab < app.tabs.len() {
+                    let at = app.active_tab
+                    let ap = app.tabs[at].active_pane
+                    if ap < app.tabs[at].panes.len() {
+                        let ev_m: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ev, ..ev }
+                        let _ = feed_host(mut app.tabs[at].panes[ap], mut procs, sh, ev_m, 0.0, 0.0, platform, now_ev)
+                    }
+                }
+            }
+        }
+        if app.active_tab < app.tabs.len() {
+            let at = app.active_tab
+            let np = app.tabs[at].panes.len()
+            for i in 0..np { app.tabs[at].panes[i].state.release_gpu_media(mut sh) }
+        }
+        kill_all_procs(move procs)
+        scene.close()
+        sh.close()
+        0u8
+    }
+}

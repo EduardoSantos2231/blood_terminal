@@ -1,0 +1,111 @@
+namespace terminal_blood
+
+test "ceil_u32 clamps and rounds up" {
+    assert ceil_u32(0.0) == 10u32
+    assert ceil_u32(10.2) == 11u32
+    assert ceil_u32(100.0) == 100u32
+    assert ceil_u32(20000.0) == 16384u32
+}
+
+test "pane feed emits title change and marks dirty" {
+    let pane = ui.terminal.PaneState.new(6u64, 24u64, ui.terminal.ThemeKind.Dark)
+    let actions = Vec.new<ui.terminal.PaneAction>()
+    let bytes = std.bytes.of_str("hello \x1b]2;MyTitle\x07")
+    pane.feed(bytes.view_of(), 1u64, mut actions)
+    assert pane.dirty
+    let found = false
+    for act in move actions {
+        if act is .TitleChanged(title) {
+            assert title == "MyTitle"
+            found = true
+        }
+    }
+    assert found
+}
+
+test "host text event translates to pty bytes" {
+    let pane = ui.terminal.PaneState.new(6u64, 24u64, ui.terminal.ThemeKind.Dark)
+    let tracker = ui.terminal.InputTracker.new()
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0i32, b: 97i32, t_ns: 1u64 }
+    let actions = Vec.new<ui.terminal.PaneAction>()
+    if ui.terminal.translate_host_event(ev, pane.metrics, pane.term.size(), 0.0, 0.0, ui.terminal.InputContext {}, "", mut tracker) is .Some(inp) {
+        pane.handle_input(inp, 2u64, mut actions)
+    } else {
+        assert false
+    }
+    let sent = ""
+    for act in move actions {
+        if act is .SendBytes(bytes) {
+            sent = std.text.from_utf8_lossy(bytes.view_of())
+        }
+    }
+    assert sent == "a"
+}
+
+test "zoom keys and clamp" {
+    let platform = ui.terminal.HostPlatform.Other
+    let ctrl_plus = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 61i32, b: 0i32, t_ns: 0u64 }
+    let ctrl_minus = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 45i32, b: 0i32, t_ns: 0u64 }
+    let ctrl_zero = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 48i32, b: 0i32, t_ns: 0u64 }
+    let plain_a = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0i32, b: 97i32, t_ns: 0u64 }
+    assert zoom_key(ctrl_plus, platform) == 1i8
+    assert zoom_key(ctrl_minus, platform) == -1i8
+    assert zoom_key(ctrl_zero, platform) == 2i8
+    assert zoom_key(plain_a, platform) == 0i8
+    assert clamp_font_size(4.0) == MIN_FONT_PT
+    assert clamp_font_size(100.0) == MAX_FONT_PT
+    assert clamp_font_size(FONT_PT) == FONT_PT
+}
+
+test "settings hit regions and theme names" {
+    assert theme_name(0u8) == "Dark"
+    assert theme_name(1u8) == "Light"
+    assert theme_name(5u8) == "Catppuccin"
+    let app = App {
+        tabs: Vec.new<Tab>(),
+        active_tab: 0u64,
+        font_pt: 16.0,
+        reg_face: 0u8,
+        bold_face: 0u8,
+        italic_face: 0u8,
+        bold_italic_face: 0u8,
+        metrics: ui.terminal.CellMetrics.default_mono(),
+        win_w: 980.0,
+        win_h: 796.0,
+        shell: "/bin/sh".clone(),
+        cwd: "/".clone(),
+        ptr_x: -1.0,
+        ptr_y: -1.0,
+        next_uid: 1u64,
+        fullscreen: false,
+        wheel_accum: 0.0,
+        settings_open: true,
+        theme_id: 0u8,
+        copy_on_select: false,
+        cursor_blink: true,
+        shortcuts: default_shortcuts(),
+        capture_action: -1i64,
+    }
+    assert settings_hit(app, 10.0, 10.0) == 0u8
+    assert settings_hit(app, 615.0, 112.0) == 1u8
+    assert settings_hit(app, 694.0, 112.0) == 3u8
+    assert settings_hit(app, 772.0, 112.0) == 2u8
+    assert settings_hit(app, 615.0, 150.0) == 4u8
+    assert settings_hit(app, 772.0, 150.0) == 5u8
+    assert settings_hit(app, 740.0, 188.0) == 6u8
+    assert settings_hit(app, 740.0, 226.0) == 7u8
+    assert settings_hit(app, 700.0, 300.0) == 100u8
+    assert settings_hit(app, 700.0, 338.0) == 101u8
+}
+
+test "default shortcuts and wheel zoom binding" {
+    let sc = default_shortcuts()
+    assert shortcut_label(sc[0]) == "Ctrl + roda cima"
+    assert shortcut_label(sc[1]) == "Ctrl + roda baixo"
+    assert shortcut_label(sc[2]) == "Ctrl + Shift + t"
+    assert shortcut_label(sc[6]) == "F11"
+    let round = decode_shortcut(encode_shortcut(sc[0]), Shortcut { kind: 0u8, key: 0i32, mods: 0u8 })
+    assert round.kind == 1u8
+    assert round.mods == SC_CTRL
+    assert normalize_key(84i32) == 116i32
+}
