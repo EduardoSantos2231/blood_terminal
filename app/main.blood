@@ -1742,9 +1742,7 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
                 let first_i = (app.settings_scroll / rh).to_i64()
                 let first: u64 = if first_i < 0i64 { 0u64 } else { first_i.to_u64() }
                 let off: f32 = app.settings_scroll - first.to_f32() * rh
-                if first > 0u64 {
-                    v.spacer("s_scroll_pad", .Fixed { pt: 1.0 }, .Fixed { pt: off })
-                }
+                v.spacer("s_scroll_pad", .Fixed { pt: 1.0 }, .Fixed { pt: off })
                 for ri in first..settings_total_rows() {
                     if ri == 0u64 {
                         v.row("s_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center, gap: 8.0 }, { mut v =>
@@ -2471,7 +2469,8 @@ pub fn main() -> u8 {
                     }
                     if app.settings_open {
                         if ev.b != 0i32 {
-                            let delta: f32 = -(ev.b.to_f32() / 16.0) * 1.5
+                            let rh: f32 = set_row_h(app)
+                            let delta: f32 = -(ev.b.to_f32() / 16.0) * (rh / 24.0)
                             app.settings_scroll = app.settings_scroll + delta
                             clamp_settings_scroll(mut app)
                             dirty = true
