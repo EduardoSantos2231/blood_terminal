@@ -90,6 +90,10 @@ O `build.sh` instala os plugins padrão em `~/.config/bloodterm/plugins/` na pri
 - **Tema novo**: crie `~/.config/bloodterm/plugins/themes/meu-tema.theme` com `name`, `dark` e cores `#rrggbb` (`bg`, `fg`, `accent`, `bar`, `tab_active`, `tab_hover`, `muted`, `divider`, `black`, `red`…`bright_white`). O tema aparece no seletor após reiniciar o BloodTerm.
 - **Markdown**: o plugin `markdown` fornece um `cat` que detecta arquivos `.md`/`.markdown` e chama `bloodterm --render-markdown`. Para desativar, use `enabled=0` em `plugins/markdown/plugin.conf`. Para usar o `cat` cru, chame `/usr/bin/cat`.
 
+![Suporte a markdown](assets/screenshots/markdown.png)
+
+Exemplo: `cat docs/markdown-demo.md` no BloodTerm.
+
 ## Estrutura
 
 - `app/` — código do aplicativo (`main.blood`, `main_tests.blood`, `package.blood`).

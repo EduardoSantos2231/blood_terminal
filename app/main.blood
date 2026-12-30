@@ -8,7 +8,7 @@ const DEFAULT_COLS: u64 = 100u64
 const DEFAULT_ROWS: u64 = 30u64
 const EVENT_CAP: u64 = 64u64
 const RX_CAP: u64 = 65_536u64
-const DEFAULT_TITLE: str = " "
+const DEFAULT_TITLE: str = "bloodterm"
 
 const BAR_H: f32 = 30.0
 const BAR_LEFT: f32 = 4.0
@@ -404,11 +404,21 @@ fn compact_family(s: str) -> str {
     out
 }
 
+fn ps_family_base(family: str) -> str {
+    if family == "JetBrainsMono Nerd Font Mono" { "JetBrainsMonoNFM".clone() }
+    else if family == "JetBrainsMono Nerd Font" { "JetBrainsMonoNF".clone() }
+    else if family == "JetBrains Mono" { "JetBrainsMono".clone() }
+    else { compact_family(family) }
+}
+
 fn try_bind_style(mut sh: ui.Window, slot: u8, family: str, suffix: str) -> bool needs { ui.WindowHost } {
     if sh.font(slot, std.text.concat(family, std.text.concat("-", suffix)), 0u8) { return true }
     let compact: str = compact_family(family)
     if compact != family && sh.font(slot, std.text.concat(compact, std.text.concat("-", suffix)), 0u8) { return true }
     if sh.font(slot, std.text.concat(family, std.text.concat(" ", suffix)), 0u8) { return true }
+    let ps: str = ps_family_base(family)
+    if sh.font(slot, std.text.concat(ps, std.text.concat("-", suffix)), 0u8) { return true }
+    if sh.font(slot, std.text.concat(ps, suffix), 0u8) { return true }
     false
 }
 
@@ -2696,7 +2706,7 @@ pub fn main() -> u8 {
         let _ = sync_active(mut app, mut procs, sh, std.sys.Clock.now())
         sh.set_visible(true)
 
-        let scene: ui.Scene<u8> = ui.Scene.open<u8>(1024u64, win_w, win_h)
+        let scene: ui.Scene<u8> = ui.Scene.open<u8>(4096u64, win_w, win_h)
         scene.prefer(ui.MotionPref.Instant)
         let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
             EVENT_CAP,
@@ -2723,6 +2733,19 @@ pub fn main() -> u8 {
                 app.toast_body = ""
                 dirty = true
             }
+
+            // Upload pending Kitty images / custom glyphs before drawing.
+            let media_synced = false
+            for ti in 0..app.tabs.len() {
+                let np: u64 = app.tabs[ti].panes.len()
+                for pi in 0..np {
+                    if app.tabs[ti].panes[pi].state.has_pending_media_sync() {
+                        app.tabs[ti].panes[pi].state.sync_gpu_media(mut sh)
+                        media_synced = true
+                    }
+                }
+            }
+            if media_synced { dirty = true }
 
             // Close the active pane when its process ended.
             if app.active_tab < app.tabs.len() {

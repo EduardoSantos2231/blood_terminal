@@ -3820,7 +3820,9 @@ pub fn PaneState.handle_input(
                 state.hover = .None
                 note_scrollbar_scroll(mut state, now_ns)
                 state.compress_pending = true
-                se_request_snapshot(mut state)
+                // Defer the snapshot to the next tick so multiple wheel events in one input batch
+                // coalesce into a single snapshot/repaint instead of rebuilding per event.
+                state.snap_dirty = true
             }
         }
         .Resize { width_pt, height_pt } => {

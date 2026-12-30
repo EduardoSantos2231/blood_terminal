@@ -4,10 +4,11 @@ Version=1.0
 Name=BloodTerm
 Comment=Terminal emulator written in Blood
 Exec=bloodterm
-Icon=utilities-terminal
+Icon=bloodterm
 Terminal=false
 Categories=System;TerminalEmulator;
 StartupNotify=false
+StartupWMClass=bloodterm
 X-TerminalArgExec=-e
 X-TerminalArgDir=--dir=
 X-TerminalArgTitle=--title=
