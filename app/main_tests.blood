@@ -85,17 +85,97 @@ test "settings hit regions and theme names" {
         cursor_blink: true,
         shortcuts: default_shortcuts(),
         capture_action: -1i64,
+        scrollback_lines: 10000u64,
+        clipboard_read: false,
+        confirm_kind: 0u8,
+        confirm_tab: 0u64,
+        confirm_pane: 0u64,
+        toast_title: "",
+        toast_body: "",
+        toast_until: 0u64,
+        bell_until: 0u64,
+        bell_active: false,
+        initial_command: Vec.new<str>(),
+        hold_on_exit: false,
+        title_fallback: "shell".clone(),
     }
+    let rh = set_row_h(app)
+    let y0 = set_panel_y(app)
+    let y1 = y0 + rh * 1.5
+    let y2 = y0 + rh * 2.5
+    let y3 = y0 + rh * 3.5
+    let y4 = y0 + rh * 4.5
+    let y5 = y0 + rh * 5.5
+    let y6 = y0 + rh * 6.5
+    let y8 = y0 + rh * 8.5
+    let y19 = y0 + rh * 19.5
+    let lx = set_left_btn_x(app) + set_btn_w(app) * 0.5
+    let vx = set_val_x(app) + set_val_w(app) * 0.5
+    let rx = set_right_btn_x(app) + set_btn_w(app) * 0.5
+    let tog = set_right_x(app) - set_val_w(app) * 0.5
+    let scx = set_right_x(app) - set_sc_w(app) * 0.5
     assert settings_hit(app, 10.0, 10.0) == 0u8
-    assert settings_hit(app, 615.0, 112.0) == 1u8
-    assert settings_hit(app, 694.0, 112.0) == 3u8
-    assert settings_hit(app, 772.0, 112.0) == 2u8
-    assert settings_hit(app, 615.0, 150.0) == 4u8
-    assert settings_hit(app, 772.0, 150.0) == 5u8
-    assert settings_hit(app, 740.0, 188.0) == 6u8
-    assert settings_hit(app, 740.0, 226.0) == 7u8
-    assert settings_hit(app, 700.0, 300.0) == 100u8
-    assert settings_hit(app, 700.0, 338.0) == 101u8
+    assert settings_hit(app, lx, y1) == 1u8
+    assert settings_hit(app, vx, y1) == 3u8
+    assert settings_hit(app, rx, y1) == 2u8
+    assert settings_hit(app, lx, y2) == 4u8
+    assert settings_hit(app, rx, y2) == 5u8
+    assert settings_hit(app, lx, y3) == 6u8
+    assert settings_hit(app, rx, y3) == 7u8
+    assert settings_hit(app, tog, y4) == 8u8
+    assert settings_hit(app, tog, y5) == 9u8
+    assert settings_hit(app, tog, y6) == 10u8
+    assert settings_hit(app, scx, y8) == 100u8
+    assert settings_hit(app, scx, y19) == 111u8
+}
+
+test "scrollback presets and confirm hit regions" {
+    assert scrollback_step(10000u64, 1i8) == 25000u64
+    assert scrollback_step(10000u64, -1i8) == 5000u64
+    assert scrollback_step(1000u64, -1i8) == 1000u64
+    assert scrollback_step(100000u64, 1i8) == 100000u64
+    let app = App {
+        tabs: Vec.new<Tab>(),
+        active_tab: 0u64,
+        font_pt: 16.0,
+        reg_face: 0u8,
+        bold_face: 0u8,
+        italic_face: 0u8,
+        bold_italic_face: 0u8,
+        metrics: ui.terminal.CellMetrics.default_mono(),
+        win_w: 980.0,
+        win_h: 796.0,
+        shell: "/bin/sh".clone(),
+        cwd: "/".clone(),
+        ptr_x: -1.0,
+        ptr_y: -1.0,
+        next_uid: 1u64,
+        fullscreen: false,
+        wheel_accum: 0.0,
+        settings_open: false,
+        theme_id: 0u8,
+        copy_on_select: false,
+        cursor_blink: true,
+        shortcuts: default_shortcuts(),
+        capture_action: -1i64,
+        scrollback_lines: 10000u64,
+        clipboard_read: false,
+        confirm_kind: 1u8,
+        confirm_tab: 0u64,
+        confirm_pane: 0u64,
+        toast_title: "",
+        toast_body: "",
+        toast_until: 0u64,
+        bell_until: 0u64,
+        bell_active: false,
+        initial_command: Vec.new<str>(),
+        hold_on_exit: false,
+        title_fallback: "shell".clone(),
+    }
+    let by = confirm_btn_y(app) + confirm_btn_h() * 0.5
+    assert confirm_hit(app, confirm_cancel_x(app) + 10.0, by) == 1u8
+    assert confirm_hit(app, confirm_ok_x(app) + 10.0, by) == 2u8
+    assert confirm_hit(app, 5.0, 5.0) == 0u8
 }
 
 test "default shortcuts and wheel zoom binding" {

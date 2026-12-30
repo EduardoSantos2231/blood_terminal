@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=BloodTerm
+Comment=Terminal emulator written in Blood
+Exec=bloodterm
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true
+X-TerminalArgExec=-e
+X-TerminalArgDir=--dir=
+X-TerminalArgTitle=--title=
+X-TerminalArgAppId=--app-id=
+X-TerminalArgHold=--hold

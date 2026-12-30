@@ -10,10 +10,14 @@ Terminal emulator nativo escrito em [Blood](https://github.com/anomalyco/blood),
 - Abas e painéis divididos (arraste abas para reordenar e divisórias para redimensionar).
 - Janela borderless com barra própria e botão de fechar tudo.
 - Zoom por teclado e roda do mouse.
+- Links clicáveis abertos no aplicativo padrão do sistema, notificações OSC 9/99/777 em toast, campainha visual e confirmação ao fechar abas/painéis com processo em execução.
+- Indicador visual do painel ativo em splits.
+- Suporte a linha de comando no padrão `xdg-terminal-exec`: `-e comando`, `--dir=`, `--title=`, `--app-id=`, `--hold`.
 - Configurações com persistência em `~/.config/bloodterm/settings`:
   - tamanho da fonte;
   - temas: Dark, Light, Nord, Tokyo Night, Gruvbox e Catppuccin;
-  - cursor piscando e copiar ao selecionar;
+  - scrollback para novos painéis;
+  - cursor piscando, copiar ao selecionar e permitir leitura do clipboard via OSC 52;
   - atalhos configuráveis para teclas e roda do mouse.
 - Atalhos padrão:
   - `Ctrl + roda cima/baixo` — zoom (roda sem `Ctrl` rola o terminal)
@@ -23,6 +27,9 @@ Terminal emulator nativo escrito em [Blood](https://github.com/anomalyco/blood),
   - `Ctrl+Shift+D` — dividir colunas
   - `Ctrl+Shift+E` — dividir linhas
   - `F11` — tela cheia
+  - `Ctrl+Shift+C` / `Ctrl+Shift+V` — copiar / colar
+  - `Ctrl+Shift+F` — buscar
+  - `Ctrl+Shift+K` — limpar scrollback
   - `Ctrl+Tab` / `Ctrl+Shift+Tab` — alternar abas
   - `Ctrl+,` — configurações
 
@@ -48,7 +55,7 @@ O projeto depende do toolchain Blood e de `wgpu-native`. Neste ambiente, o build
 ./build.sh
 ```
 
-O script compila `terminal_blood.main` e instala o binário em `~/.local/bin/bloodterm`.
+O script compila `terminal_blood.main`, instala o binário em `~/.local/bin/bloodterm` e atualiza o lançador em `~/.local/share/applications/bloodterm.desktop`.
 
 Para rodar direto pelo toolchain:
 
@@ -58,10 +65,21 @@ blood test
 BLOOD_CC="$HOME/.local/bin/wgpu-clang" blood build terminal_blood.main -o bloodterm
 ```
 
+### Definir como terminal padrão (GNOME / xdg-terminal-exec)
+
+O build não altera o terminal padrão do sistema. Para selecionar o BloodTerm como padrão, liste o desktop entry em `~/.config/xdg-terminals.list`:
+
+```text
+bloodterm.desktop
+```
+
+O arquivo `packaging/bloodterm.desktop` já declara `X-TerminalArgExec=-e`, `X-TerminalArgDir`, `X-TerminalArgTitle`, `X-TerminalArgAppId` e `X-TerminalArgHold`.
+
 ## Estrutura
 
 - `app/` — código do aplicativo (`main.blood`, `main_tests.blood`, `package.blood`).
 - `vendor/` — bibliotecas vendorizadas `ui`, `ui.terminal`, `ui.tokens`, `vt` e `pty`.
+- `packaging/bloodterm.desktop` — desktop entry com suporte a `xdg-terminal-exec`.
 - `build.sh` — compilação e instalação local.
 - `assets/screenshots/` — capturas usadas neste README.
 
