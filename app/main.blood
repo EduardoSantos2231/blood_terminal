@@ -490,6 +490,7 @@ fn toggle_settings_tab(mut app: App) {
         app.settings_open = false
     }
     app.capture_action = -1i64
+    app.wheel_accum = 0.0
 }
 
 /// Returns `(handled, quit)`.
@@ -1757,14 +1758,19 @@ fn set_sc_w(app: App) -> f32 {
     if w > 400.0 { 400.0 } else { w }
 }
 
-fn settings_total_rows() -> u64 { 20u64 }
+fn settings_total_rows() -> u64 { 21u64 }
 
 fn settings_max_scroll(app: App) -> f32 {
     let rh: f32 = set_row_h(app)
-    let f: f32 = set_font(app)
-    let total: f32 = 16.0 + settings_total_rows().to_f32() * rh + f * 1.6 + 16.0
-    let view: f32 = app.win_h - bar_h(app)
-    if total > view { total - view } else { 0.0 }
+    let content: f32 = settings_total_rows().to_f32() * rh + 16.0
+    let viewport: f32 = app.win_h - bar_h(app) - 16.0
+    if content > viewport {
+        let steps_f: f32 = (content - viewport) / rh
+        let steps: u64 = if steps_f > 0.0 { (steps_f + 0.999).to_u64() } else { 0u64 }
+        steps.to_f32() * rh
+    } else {
+        0.0
+    }
 }
 
 fn clamp_settings_scroll(mut app: App) {
@@ -1927,6 +1933,11 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
                             let shst = v.style(ui.Style { color: .Some(c_accent(app)), font: ui.Font.aligned(sf, app.reg_face, .Left) })
                             v.text_box("s_sc_title", "Atalhos (clique para alterar)", .Fill, .Hug, shst)
                         })
+                    } else if ri == 20u64 {
+                        v.row("s_note_row", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center }, { mut v =>
+                            let note_st = v.style(ui.Style { color: .Some(c_muted(app)), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Left) })
+                            v.text_box("s_note", "Clique no atalho e pressione tecla/roda · Esc cancela", .Fill, .Hug, note_st)
+                        })
                     } else {
                         let id: u64 = ri - 8u64
                         if id < app.shortcuts.len() {
@@ -1938,8 +1949,6 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
                         }
                     }
                 }
-                let note_st = v.style(ui.Style { color: .Some(c_muted(app)), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Left) })
-                v.text_box("s_note", "Clique no atalho e pressione tecla/roda · Esc cancela · Ctrl+=/-/0 fixos", .Fill, .Hug, note_st)
                 v.spacer("s_end", .Fixed { pt: 1.0 }, .Fixed { pt: 16.0 })
             })
             v.spacer("s_r", .Fill, .Fixed { pt: 1.0 })
@@ -2615,7 +2624,15 @@ pub fn main() -> u8 {
                         if ev.b != 0i32 {
                             let rh: f32 = set_row_h(app)
                             let delta: f32 = -(ev.b.to_f32() / 16.0) * (rh / 24.0)
-                            app.settings_scroll = app.settings_scroll + delta
+                            app.wheel_accum = app.wheel_accum + delta
+                            while app.wheel_accum >= rh {
+                                app.wheel_accum = app.wheel_accum - rh
+                                app.settings_scroll = app.settings_scroll + rh
+                            }
+                            while app.wheel_accum <= -rh {
+                                app.wheel_accum = app.wheel_accum + rh
+                                app.settings_scroll = app.settings_scroll - rh
+                            }
                             clamp_settings_scroll(mut app)
                             dirty = true
                         }
