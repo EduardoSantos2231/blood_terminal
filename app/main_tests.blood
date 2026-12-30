@@ -98,6 +98,7 @@ test "settings hit regions and theme names" {
         initial_command: Vec.new<str>(),
         hold_on_exit: false,
         title_fallback: "shell".clone(),
+        settings_scroll: 0.0,
     }
     let rh = set_row_h(app)
     let y0 = set_panel_y(app)
@@ -171,8 +172,9 @@ test "scrollback presets and confirm hit regions" {
         initial_command: Vec.new<str>(),
         hold_on_exit: false,
         title_fallback: "shell".clone(),
+        settings_scroll: 0.0,
     }
-    let by = confirm_btn_y(app) + confirm_btn_h() * 0.5
+    let by = confirm_btn_y(app) + confirm_btn_h(app) * 0.5
     assert confirm_hit(app, confirm_cancel_x(app) + 10.0, by) == 1u8
     assert confirm_hit(app, confirm_ok_x(app) + 10.0, by) == 2u8
     assert confirm_hit(app, 5.0, 5.0) == 0u8

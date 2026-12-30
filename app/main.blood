@@ -125,6 +125,7 @@ struct App {
     initial_command: Vec<str>,
     hold_on_exit: bool,
     title_fallback: str,
+    settings_scroll: f32,
 }
 
 // ---- palette ----------------------------------------------------------------------------
@@ -179,8 +180,8 @@ fn measure_metrics(sh: ui.Window, defaults: ui.terminal.CellMetrics, size_pt: f3
                     cell_h,
                     ascent: fm.ascent,
                     descent: fm.descent,
-                    pad_x: defaults.pad_x,
-                    pad_y: defaults.pad_y,
+                    pad_x: 0.0,
+                    pad_y: 0.0,
                     scale_factor,
                 }
             } else {
@@ -189,8 +190,8 @@ fn measure_metrics(sh: ui.Window, defaults: ui.terminal.CellMetrics, size_pt: f3
                     cell_h: defaults.cell_h * size_ratio,
                     ascent: defaults.ascent * size_ratio,
                     descent: defaults.descent * size_ratio,
-                    pad_x: defaults.pad_x,
-                    pad_y: defaults.pad_y,
+                    pad_x: 0.0,
+                    pad_y: 0.0,
                     scale_factor,
                 }
             }
@@ -200,8 +201,8 @@ fn measure_metrics(sh: ui.Window, defaults: ui.terminal.CellMetrics, size_pt: f3
             cell_h: defaults.cell_h * size_ratio,
             ascent: defaults.ascent * size_ratio,
             descent: defaults.descent * size_ratio,
-            pad_x: defaults.pad_x,
-            pad_y: defaults.pad_y,
+            pad_x: 0.0,
+            pad_y: 0.0,
             scale_factor,
         },
     }
@@ -453,6 +454,7 @@ fn run_action(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64, a
     } else if act == 7i64 {
         app.settings_open = !app.settings_open
         app.capture_action = -1i64
+        if app.settings_open { app.settings_scroll = 0.0 }
         (true, false)
     } else if act >= 8i64 && act <= 11i64 {
         if app.active_tab < app.tabs.len() {
@@ -1052,7 +1054,11 @@ fn dispatch(
                     if !resized { alive = false }
                 }
             },
-            .CopyText(text) => { let _ = ui.Window.clipboard_write(sh, text) },
+            .CopyText(text) => {
+                let _ = ui.Window.clipboard_write(sh, text)
+                pane.notify_title = ""
+                pane.notify_body = "Copiado para o clipboard"
+            },
             .RequestPaste => {
                 if ui.Window.clipboard_read(sh) is .Some(clip) {
                     if clip.len() > 0u64 {
@@ -1255,6 +1261,7 @@ fn apply_font_pt(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64
     if next_pt == app.font_pt { return false }
     app.font_pt = next_pt
     app.metrics = measure_metrics(sh, ui.terminal.CellMetrics.default_mono(), next_pt, app.reg_face)
+    clamp_settings_scroll(mut app)
     let _ = sync_active(mut app, mut procs, sh, now)
     true
 }
@@ -1489,7 +1496,7 @@ fn draw_node(app: App, node_id: u64, bw: f32, bh: f32, mut v: ui.View<u8>) {
                 let show_border: bool = bell_here || (active && multi)
                 let pst: ui.StyleId = if show_border {
                     let bc: ui.Color = if bell_here { c_bell() } else { c_accent() }
-                    v.style(ui.Style { border_w: 2.0, border: .Some(bc) })
+                    v.style(ui.Style { border_w: 1.0, border: .Some(bc) })
                 } else {
                     v.style(ui.Style {})
                 }
@@ -1598,18 +1605,18 @@ fn draw_chrome(app: App, mut v: ui.View<u8>) {
 
 // ---- settings page ----------------------------------------------------------------------
 
-fn set_font(app: App) -> f32 {
-    if app.font_pt > 22.0 { 22.0 } else { app.font_pt }
-}
+fn set_font(app: App) -> f32 { app.font_pt }
 
 fn set_row_h(app: App) -> f32 {
     let h = set_font(app) * 2.1
-    if h < 32.0 { 32.0 } else if h > 35.0 { 35.0 } else { h }
+    if h < 32.0 { 32.0 } else { h }
 }
 
 fn set_panel_w(app: App) -> f32 {
-    let avail = app.win_w - 32.0
-    if avail > 640.0 { 640.0 } else { avail }
+    let want: f32 = set_font(app) * 40.0
+    let avail: f32 = app.win_w - 32.0
+    let maxw: f32 = if want > 640.0 { want } else { 640.0 }
+    if avail > maxw { maxw } else if avail < 320.0 { 320.0 } else { avail }
 }
 
 fn set_panel_x(app: App) -> f32 { (app.win_w - set_panel_w(app)) * 0.5 }
@@ -1628,7 +1635,26 @@ fn set_val_w(app: App) -> f32 {
 
 fn set_sc_w(app: App) -> f32 {
     let w = set_val_w(app) * 1.7
-    if w > 300.0 { 300.0 } else { w }
+    if w > 400.0 { 400.0 } else { w }
+}
+
+fn settings_total_rows() -> u64 { 20u64 }
+
+fn settings_max_scroll(app: App) -> f32 {
+    let rh: f32 = set_row_h(app)
+    let f: f32 = set_font(app)
+    let total: f32 = 16.0 + settings_total_rows().to_f32() * rh + f * 1.6 + 16.0
+    let view: f32 = app.win_h - bar_h(app)
+    if total > view { total - view } else { 0.0 }
+}
+
+fn clamp_settings_scroll(mut app: App) {
+    let maxs: f32 = settings_max_scroll(app)
+    if app.settings_scroll < 0.0 {
+        app.settings_scroll = 0.0
+    } else if app.settings_scroll > maxs {
+        app.settings_scroll = maxs
+    }
 }
 
 fn set_left_btn_x(app: App) -> f32 {
@@ -1645,8 +1671,8 @@ fn settings_hit(app: App, px: f32, py: f32) -> u8 {
     let sw = set_panel_w(app)
     let x0 = set_panel_x(app)
     if px < x0 || px > x0 + sw { return 0u8 }
-    let y0 = set_panel_y(app)
-    if py < y0 { return 0u8 }
+    if py < bar_h(app) || py > app.win_h { return 0u8 }
+    let y0 = set_panel_y(app) - app.settings_scroll
     let rh = set_row_h(app)
     let row = ((py - y0) / rh).to_i64()
     if row < 0 { return 0u8 }
@@ -1709,60 +1735,80 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
         v.spacer("s_top", .Fixed { pt: 1.0 }, .Fixed { pt: 16.0 })
         v.row("s_center", ui.Box { w: .Fill, h: .Fill }, { mut v =>
             v.spacer("s_l", .Fixed { pt: set_panel_x(app) }, .Fixed { pt: 1.0 })
-            let pst = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0) })
+            let pst = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0), clip_children: true })
             v.col("s_panel", ui.Box { w: .Fixed { pt: set_panel_w(app) }, h: .Fill, style: pst, gap: 0.0 }, { mut v =>
                 let rh = set_row_h(app)
                 let sf = set_font(app)
-                v.row("s_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center, gap: 8.0 }, { mut v =>
-                    let hst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 1.15, app.reg_face, .Left) })
-                    v.text_box("title", "Configurações", .Fill, .Hug, hst)
-                    let hint_txt: str = if app.capture_action >= 0i64 { "Pressione tecla/roda" } else { "Esc fecha" }
-                    let hint_st = v.style(ui.Style { color: .Some(if app.capture_action >= 0i64 { c_accent() } else { c_muted() }), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Right) })
-                    v.text_box("hint", hint_txt, .Fixed { pt: set_sc_w(app) }, .Hug, hint_st)
-                })
-                draw_set_row(mut v, "s_font", "Tamanho da fonte", app, { mut v =>
-                    draw_set_btn(mut v, "s_fminus", "-", set_btn_w(app), false, app)
-                    let val_st = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(set_font(app) * 0.95, app.reg_face, .Center) })
-                    v.text_box("s_fval", "${app.font_pt.to_i32()} pt", .Fixed { pt: set_val_w(app) }, .Hug, val_st)
-                    draw_set_btn(mut v, "s_fplus", "+", set_btn_w(app), false, app)
-                })
-                draw_set_row(mut v, "s_theme", "Tema", app, { mut v =>
-                    draw_set_btn(mut v, "s_tprev", "<", set_btn_w(app), false, app)
-                    let val_st = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(set_font(app) * 0.95, app.reg_face, .Center) })
-                    v.text_box("s_tval", theme_name(app.theme_id), .Fixed { pt: set_val_w(app) }, .Hug, val_st)
-                    draw_set_btn(mut v, "s_tnext", ">", set_btn_w(app), false, app)
-                })
-                draw_set_row(mut v, "s_sb", "Scrollback (novos painéis)", app, { mut v =>
-                    draw_set_btn(mut v, "s_sbprev", "<", set_btn_w(app), false, app)
-                    let val_st = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(set_font(app) * 0.95, app.reg_face, .Center) })
-                    v.text_box("s_sbval", "${app.scrollback_lines}", .Fixed { pt: set_val_w(app) }, .Hug, val_st)
-                    draw_set_btn(mut v, "s_sbnext", ">", set_btn_w(app), false, app)
-                })
-                draw_set_row(mut v, "s_blink", "Cursor piscando", app, { mut v =>
-                    let lbl = if app.cursor_blink { "Ligado" } else { "Desligado" }
-                    draw_set_btn(mut v, "s_blink_t", lbl, set_val_w(app), app.cursor_blink, app)
-                })
-                draw_set_row(mut v, "s_copy", "Copiar ao selecionar", app, { mut v =>
-                    let lbl = if app.copy_on_select { "Ligado" } else { "Desligado" }
-                    draw_set_btn(mut v, "s_copy_t", lbl, set_val_w(app), app.copy_on_select, app)
-                })
-                draw_set_row(mut v, "s_clip", "Permitir ler clipboard (OSC 52)", app, { mut v =>
-                    let lbl = if app.clipboard_read { "Ligado" } else { "Desligado" }
-                    draw_set_btn(mut v, "s_clip_t", lbl, set_val_w(app), app.clipboard_read, app)
-                })
-                v.row("s_sc_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center }, { mut v =>
-                    let shst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf, app.reg_face, .Left) })
-                    v.text_box("s_sc_title", "Atalhos (clique para alterar)", .Fill, .Hug, shst)
-                })
-                for i in 0..app.shortcuts.len() {
-                    draw_set_row(mut v, "s_sc", shortcut_name(i), app, { mut v =>
-                        let capturing: bool = app.capture_action == i.to_i64()
-                        let lbl: str = if capturing { "Aguardando...".clone() } else { shortcut_label(app.shortcuts[i]) }
-                        draw_set_btn(mut v, "s_sc_btn", lbl, set_sc_w(app), capturing, app)
-                    })
+                let first_i = (app.settings_scroll / rh).to_i64()
+                let first: u64 = if first_i < 0i64 { 0u64 } else { first_i.to_u64() }
+                let off: f32 = app.settings_scroll - first.to_f32() * rh
+                if first > 0u64 {
+                    v.spacer("s_scroll_pad", .Fixed { pt: 1.0 }, .Fixed { pt: off })
+                }
+                for ri in first..settings_total_rows() {
+                    if ri == 0u64 {
+                        v.row("s_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center, gap: 8.0 }, { mut v =>
+                            let hst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 1.15, app.reg_face, .Left) })
+                            v.text_box("title", "Configurações", .Fill, .Hug, hst)
+                            let hint_txt: str = if app.capture_action >= 0i64 { "Pressione tecla/roda" } else if settings_max_scroll(app) > 0.0 { "Esc fecha · roda rola" } else { "Esc fecha" }
+                            let hint_st = v.style(ui.Style { color: .Some(if app.capture_action >= 0i64 { c_accent() } else { c_muted() }), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Right) })
+                            v.text_box("hint", hint_txt, .Fixed { pt: set_sc_w(app) }, .Hug, hint_st)
+                        })
+                    } else if ri == 1u64 {
+                        draw_set_row(mut v, "s_font", "Tamanho da fonte", app, { mut v =>
+                            draw_set_btn(mut v, "s_fminus", "-", set_btn_w(app), false, app)
+                            let val_st = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
+                            v.text_box("s_fval", "${app.font_pt.to_i32()} pt", .Fixed { pt: set_val_w(app) }, .Hug, val_st)
+                            draw_set_btn(mut v, "s_fplus", "+", set_btn_w(app), false, app)
+                        })
+                    } else if ri == 2u64 {
+                        draw_set_row(mut v, "s_theme", "Tema", app, { mut v =>
+                            draw_set_btn(mut v, "s_tprev", "<", set_btn_w(app), false, app)
+                            let val_st = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
+                            v.text_box("s_tval", theme_name(app.theme_id), .Fixed { pt: set_val_w(app) }, .Hug, val_st)
+                            draw_set_btn(mut v, "s_tnext", ">", set_btn_w(app), false, app)
+                        })
+                    } else if ri == 3u64 {
+                        draw_set_row(mut v, "s_sb", "Scrollback (novos painéis)", app, { mut v =>
+                            draw_set_btn(mut v, "s_sbprev", "<", set_btn_w(app), false, app)
+                            let val_st = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
+                            v.text_box("s_sbval", "${app.scrollback_lines}", .Fixed { pt: set_val_w(app) }, .Hug, val_st)
+                            draw_set_btn(mut v, "s_sbnext", ">", set_btn_w(app), false, app)
+                        })
+                    } else if ri == 4u64 {
+                        draw_set_row(mut v, "s_blink", "Cursor piscando", app, { mut v =>
+                            let lbl = if app.cursor_blink { "Ligado" } else { "Desligado" }
+                            draw_set_btn(mut v, "s_blink_t", lbl, set_val_w(app), app.cursor_blink, app)
+                        })
+                    } else if ri == 5u64 {
+                        draw_set_row(mut v, "s_copy", "Copiar ao selecionar", app, { mut v =>
+                            let lbl = if app.copy_on_select { "Ligado" } else { "Desligado" }
+                            draw_set_btn(mut v, "s_copy_t", lbl, set_val_w(app), app.copy_on_select, app)
+                        })
+                    } else if ri == 6u64 {
+                        draw_set_row(mut v, "s_clip", "Permitir ler clipboard (OSC 52)", app, { mut v =>
+                            let lbl = if app.clipboard_read { "Ligado" } else { "Desligado" }
+                            draw_set_btn(mut v, "s_clip_t", lbl, set_val_w(app), app.clipboard_read, app)
+                        })
+                    } else if ri == 7u64 {
+                        v.row("s_sc_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center }, { mut v =>
+                            let shst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf, app.reg_face, .Left) })
+                            v.text_box("s_sc_title", "Atalhos (clique para alterar)", .Fill, .Hug, shst)
+                        })
+                    } else {
+                        let id: u64 = ri - 8u64
+                        if id < app.shortcuts.len() {
+                            draw_set_row(mut v, "s_sc", shortcut_name(id), app, { mut v =>
+                                let capturing: bool = app.capture_action == id.to_i64()
+                                let lbl: str = if capturing { "Aguardando...".clone() } else { shortcut_label(app.shortcuts[id]) }
+                                draw_set_btn(mut v, "s_sc_btn", lbl, set_sc_w(app), capturing, app)
+                            })
+                        }
+                    }
                 }
                 let note_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Left) })
                 v.text_box("s_note", "Clique no atalho e pressione tecla/roda · Esc cancela · Ctrl+=/-/0 fixos", .Fill, .Hug, note_st)
+                v.spacer("s_end", .Fixed { pt: 1.0 }, .Fixed { pt: 16.0 })
             })
             v.spacer("s_r", .Fill, .Fixed { pt: 1.0 })
         })
@@ -1773,59 +1819,82 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
 
 fn draw_toast(app: App, mut v: ui.View<u8>) {
     if app.toast_title.len() == 0u64 && app.toast_body.len() == 0u64 { return }
-    let card_w: f32 = if app.win_w - 32.0 > 340.0 { 340.0 } else { app.win_w - 32.0 }
-    let sf: f32 = set_font(app)
+    let ts: f32 = app.font_pt / FONT_PT
+    let sc: f32 = if ts < 0.7 { 0.7 } else if ts > 2.2 { 2.2 } else { ts }
+    let want: f32 = 320.0 * sc
+    let maxw: f32 = app.win_w - 32.0
+    let card_w: f32 = if want > maxw { maxw } else { want }
+    let sf: f32 = app.font_pt
     v.col("toast_align", ui.Box.fill(), { mut v =>
-        v.spacer("toast_top", .Fixed { pt: 1.0 }, .Fill)
+        v.spacer("toast_top", .Fixed { pt: 1.0 }, .Fixed { pt: 12.0 * sc })
         v.row("toast_row", ui.Box { w: .Fill, h: .Hug }, { mut v =>
             v.spacer("toast_left", .Fill, .Fixed { pt: 1.0 })
             let st = v.style(ui.Style {
                 bg: .Some(c_tab_active()),
                 border_w: 1.0,
                 border: .Some(c_accent()),
-                radius: 6.0,
-                pad: ui.Insets.all(10.0),
-                shadow_blur: 12.0,
-                shadow_dy: 3.0,
+                radius: 4.0 * sc,
+                pad: ui.Insets.xy(12.0 * sc, 9.0 * sc),
+                shadow_blur: 12.0 * sc,
+                shadow_dy: 3.0 * sc,
                 shadow_alpha: 0.35,
             })
-            v.col("toast_card", ui.Box { style: st, w: .Fixed { pt: card_w }, h: .Hug, gap: 4.0 }, { mut v =>
+            v.col("toast_card", ui.Box { style: st, w: .Fixed { pt: card_w }, h: .Hug, gap: 4.0 * sc }, { mut v =>
                 if app.toast_title.len() > 0u64 {
                     let tst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Left) })
                     v.text_box("toast_title", app.toast_title, .Fill, .Hug, tst)
                 }
                 if app.toast_body.len() > 0u64 {
-                    let bst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Left) })
+                    let bst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(sf * 0.9, app.reg_face, .Left) })
                     v.text_box("toast_body", app.toast_body, .Fill, .Hug, bst)
                 }
             })
-            v.spacer("toast_right", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 })
+            v.spacer("toast_right", .Fixed { pt: 16.0 * sc }, .Fixed { pt: 1.0 })
         })
-        v.spacer("toast_bottom", .Fixed { pt: 1.0 }, .Fixed { pt: 14.0 })
     })
 }
 
-fn confirm_w(app: App) -> f32 {
-    let w: f32 = app.win_w - 48.0
-    if w > 420.0 { 420.0 } else { w }
+fn confirm_scale(app: App) -> f32 {
+    let s: f32 = app.font_pt / FONT_PT
+    if s < 0.6 { 0.6 } else if s > 2.25 { 2.25 } else { s }
 }
 
-fn confirm_h() -> f32 { 164.0 }
+fn confirm_w(app: App) -> f32 {
+    let want: f32 = 420.0 * confirm_scale(app)
+    let maxw: f32 = app.win_w - 32.0
+    if want > maxw { maxw } else if want < 300.0 { 300.0 } else { want }
+}
+
+fn confirm_pad(app: App) -> f32 { 16.0 * confirm_scale(app) }
+fn confirm_gap(app: App) -> f32 { 10.0 * confirm_scale(app) }
+
+fn confirm_h(app: App) -> f32 {
+    let s: f32 = confirm_scale(app)
+    let f: f32 = app.font_pt
+    confirm_pad(app) * 2.0 + f * 1.35 + 8.0 * s + f * 1.2 + 14.0 * s + confirm_btn_h(app)
+}
+
 fn confirm_x(app: App) -> f32 { (app.win_w - confirm_w(app)) * 0.5 }
-fn confirm_y(app: App) -> f32 { bar_h(app) + (app.win_h - bar_h(app) - confirm_h()) * 0.5 }
-fn confirm_btn_w() -> f32 { 112.0 }
-fn confirm_btn_h() -> f32 { 34.0 }
-fn confirm_ok_x(app: App) -> f32 { confirm_x(app) + confirm_w(app) - 16.0 - confirm_btn_w() }
-fn confirm_cancel_x(app: App) -> f32 { confirm_ok_x(app) - 10.0 - confirm_btn_w() }
-fn confirm_btn_y(app: App) -> f32 { confirm_y(app) + confirm_h() - 16.0 - confirm_btn_h() }
+fn confirm_y(app: App) -> f32 { bar_h(app) + (app.win_h - bar_h(app) - confirm_h(app)) * 0.5 }
+fn confirm_btn_w(app: App) -> f32 {
+    let w: f32 = 112.0 * confirm_scale(app)
+    if w < 86.0 { 86.0 } else { w }
+}
+fn confirm_btn_h(app: App) -> f32 {
+    let h: f32 = 34.0 * confirm_scale(app)
+    if h < 28.0 { 28.0 } else { h }
+}
+fn confirm_ok_x(app: App) -> f32 { confirm_x(app) + confirm_w(app) - confirm_pad(app) - confirm_btn_w(app) }
+fn confirm_cancel_x(app: App) -> f32 { confirm_ok_x(app) - confirm_gap(app) - confirm_btn_w(app) }
+fn confirm_btn_y(app: App) -> f32 { confirm_y(app) + confirm_h(app) - confirm_pad(app) - confirm_btn_h(app) }
 
 /// 1 = cancelar, 2 = confirmar, 0 = nenhum.
 fn confirm_hit(app: App, px: f32, py: f32) -> u8 {
-    if py < confirm_btn_y(app) || py > confirm_btn_y(app) + confirm_btn_h() { return 0u8 }
+    if py < confirm_btn_y(app) || py > confirm_btn_y(app) + confirm_btn_h(app) { return 0u8 }
     let cx: f32 = confirm_cancel_x(app)
     let ox: f32 = confirm_ok_x(app)
-    if px >= cx && px < cx + confirm_btn_w() { return 1u8 }
-    if px >= ox && px < ox + confirm_btn_w() { return 2u8 }
+    if px >= cx && px < cx + confirm_btn_w(app) { return 1u8 }
+    if px >= ox && px < ox + confirm_btn_w(app) { return 2u8 }
     0u8
 }
 
@@ -1843,9 +1912,9 @@ fn confirm_msg(kind: u8) -> str {
 
 fn draw_modal_btn(mut v: ui.View<u8>, key: str, label: str, w: f32, primary: bool, app: App) {
     let bg: ui.Color = if primary { c_danger() } else { c_tab_hover() }
-    let st = v.style(ui.Style { bg: .Some(bg), radius: 4.0 })
-    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: confirm_btn_h() }, style: st, align: .Center, justify: .Center }, { mut v =>
-        let tst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(16.0, app.reg_face, .Center) })
+    let st = v.style(ui.Style { bg: .Some(bg), radius: 4.0 * confirm_scale(app) })
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: confirm_btn_h(app) }, style: st, align: .Center, justify: .Center }, { mut v =>
+        let tst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(app.font_pt * 0.95, app.reg_face, .Center) })
         v.text_box("t", label, .Fill, .Hug, tst)
     })
 }
@@ -1856,28 +1925,28 @@ fn draw_confirm(app: App, mut v: ui.View<u8>) {
         let top_off: f32 = confirm_y(app) - bar_h(app)
         v.col("confirm_align", ui.Box.fill(), { mut v =>
             v.spacer("confirm_top", .Fixed { pt: 1.0 }, .Fixed { pt: top_off })
-            v.row("confirm_row", ui.Box { w: .Fill, h: .Fixed { pt: confirm_h() } }, { mut v =>
+            v.row("confirm_row", ui.Box { w: .Fill, h: .Fixed { pt: confirm_h(app) } }, { mut v =>
                 v.spacer("confirm_left", .Fixed { pt: confirm_x(app) }, .Fixed { pt: 1.0 })
                 let card = v.style(ui.Style {
                     bg: .Some(c_tab_active()),
                     border_w: 1.0,
                     border: .Some(c_accent()),
-                    radius: 8.0,
-                    pad: ui.Insets.all(16.0),
+                    radius: 8.0 * confirm_scale(app),
+                    pad: ui.Insets.all(confirm_pad(app)),
                     shadow_blur: 20.0,
                     shadow_dy: 6.0,
                     shadow_alpha: 0.5,
                 })
-                v.col("confirm_card", ui.Box { w: .Fixed { pt: confirm_w(app) }, h: .Fixed { pt: confirm_h() }, style: card, gap: 8.0 }, { mut v =>
-                    let tst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(18.0, app.reg_face, .Left) })
+                v.col("confirm_card", ui.Box { w: .Fixed { pt: confirm_w(app) }, h: .Fixed { pt: confirm_h(app) }, style: card, gap: 8.0 * confirm_scale(app) }, { mut v =>
+                    let tst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(app.font_pt * 1.15, app.reg_face, .Left) })
                     v.text_box("confirm_title", confirm_title(app.confirm_kind), .Fill, .Hug, tst)
-                    let mst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(15.0, app.reg_face, .Left) })
+                    let mst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(app.font_pt * 0.95, app.reg_face, .Left) })
                     v.text_box("confirm_msg", confirm_msg(app.confirm_kind), .Fill, .Hug, mst)
                     v.spacer("confirm_fill", .Fixed { pt: 1.0 }, .Fill)
-                    v.row("confirm_btns", ui.Box { w: .Fill, h: .Fixed { pt: confirm_btn_h() }, gap: 10.0 }, { mut v =>
+                    v.row("confirm_btns", ui.Box { w: .Fill, h: .Fixed { pt: confirm_btn_h(app) }, gap: confirm_gap(app) }, { mut v =>
                         v.spacer("confirm_bl", .Fill, .Fixed { pt: 1.0 })
-                        draw_modal_btn(mut v, "confirm_cancel", "Cancelar", confirm_btn_w(), false, app)
-                        draw_modal_btn(mut v, "confirm_ok", "Fechar", confirm_btn_w(), true, app)
+                        draw_modal_btn(mut v, "confirm_cancel", "Cancelar", confirm_btn_w(app), false, app)
+                        draw_modal_btn(mut v, "confirm_ok", "Fechar", confirm_btn_w(app), true, app)
                     })
                 })
                 v.spacer("confirm_right", .Fill, .Fixed { pt: 1.0 })
@@ -2023,6 +2092,7 @@ pub fn main() -> u8 {
             initial_command,
             hold_on_exit: hold_arg,
             title_fallback: title_arg,
+            settings_scroll: 0.0,
         }
         load_prefs(mut app)
         if app.font_pt != FONT_PT {
@@ -2191,6 +2261,7 @@ pub fn main() -> u8 {
                             } else if hit.kind == 6u8 {
                                 app.settings_open = !app.settings_open
                                 app.capture_action = -1i64
+                                if app.settings_open { app.settings_scroll = 0.0 }
                                 dirty = true
                             } else if hit.kind == 7u8 {
                                 toggle_fullscreen(mut app, sh)
@@ -2394,6 +2465,15 @@ pub fn main() -> u8 {
                             app.capture_action = -1i64
                             app.wheel_accum = 0.0
                             save_prefs(app)
+                            dirty = true
+                        }
+                        continue
+                    }
+                    if app.settings_open {
+                        if ev.b != 0i32 {
+                            let delta: f32 = -(ev.b.to_f32() / 16.0) * 1.5
+                            app.settings_scroll = app.settings_scroll + delta
+                            clamp_settings_scroll(mut app)
                             dirty = true
                         }
                         continue

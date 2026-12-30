@@ -2535,6 +2535,27 @@ priv const PASTE_CARD_TIGHT: PasteCardSpec = PasteCardSpec {
     body_size: 9.0,
 }
 
+/// Overlay scale factor derived from the terminal font size (1.0 at the default 16 pt).
+priv fn paste_scale(state: PaneState) -> f32 {
+    let s: f32 = state.font_size_pt / 16.0
+    if !std.f32.is_finite(s) || s < 0.6 { 0.6 } else if s > 2.5 { 2.5 } else { s }
+}
+
+priv fn paste_scale_spec(base: PasteCardSpec, sc: f32) -> PasteCardSpec {
+    PasteCardSpec {
+        margin: base.margin * sc,
+        padding_x: base.padding_x * sc,
+        padding_y: base.padding_y * sc,
+        gap: base.gap * sc,
+        radius: base.radius * sc,
+        well_padding_x: base.well_padding_x * sc,
+        well_padding_y: base.well_padding_y * sc,
+        well_radius: base.well_radius * sc,
+        title_size: base.title_size * sc,
+        body_size: base.body_size * sc,
+    }
+}
+
 /// Estimated lines `text` takes at `size` points when wrapped to `width` points.
 priv fn paste_text_lines(text: str, size: f32, width: f32) -> u64 {
     let columns = std.f32.max(1.0, width / (size * PASTE_GLYPH_WIDTH_EM)).to_u64()
@@ -2548,8 +2569,8 @@ priv fn paste_text_lines(text: str, size: f32, width: f32) -> u64 {
 }
 
 /// Whether the SafePaste card and its margins fit the pane when laid out with `spec`.
-priv fn paste_card_fits(spec: PasteCardSpec, detail: str, pane_width: f32, pane_height: f32) -> bool {
-    let card_width = std.f32.min(PASTE_CARD_MAX_WIDTH_PT, pane_width - spec.margin * 2.0)
+priv fn paste_card_fits(spec: PasteCardSpec, detail: str, pane_width: f32, pane_height: f32, sc: f32) -> bool {
+    let card_width = std.f32.min(PASTE_CARD_MAX_WIDTH_PT * sc, pane_width - spec.margin * 2.0)
     let inner_width = card_width - spec.padding_x * 2.0
     let well_width = inner_width - spec.well_padding_x * 2.0
     if !(well_width >= spec.body_size * PASTE_GLYPH_WIDTH_EM) {
@@ -2630,6 +2651,7 @@ priv fn paste_preview_line(text: str) -> str {
 
 priv struct PasteCardLayout {
     priv spec: PasteCardSpec,
+    priv scale: f32 = 1.0,
     priv detail: str,
     priv detail_h: f32 = 0.0,
     priv preview: PastePreview = PastePreview {},
@@ -2642,36 +2664,42 @@ priv struct PasteCardLayout {
 
 priv fn paste_card_layout(state: PaneState, prompt: SafePastePrompt, pane_width: f32, pane_height: f32) -> PasteCardLayout {
     let detail = rn_format_paste_detail(prompt)
-    let spec = PASTE_CARD_REGULAR
-    let width = std.f32.min(PASTE_CARD_MAX_WIDTH_PT, pane_width - spec.margin * 2.0)
+    let sc: f32 = paste_scale(state)
+    let spec = paste_scale_spec(PASTE_CARD_REGULAR, sc)
+    let width = std.f32.min(PASTE_CARD_MAX_WIDTH_PT * sc, pane_width - spec.margin * 2.0)
     let inner = width - spec.padding_x * 2.0
     let room = pane_height - spec.margin * 2.0
+    let header_h: f32 = PASTE_HEADER_H * sc
+    let action_h: f32 = PASTE_ACTION_H * sc
+    let action_gap: f32 = PASTE_ACTION_GAP * sc
+    let preview_line_h: f32 = PASTE_PREVIEW_LINE_H * sc
+    let more_h: f32 = PASTE_MORE_H * sc
     // Leave room for the header and two legible actions even in a tall, narrow split.
-    if pane_height >= PASTE_CARD_REGULAR_MIN_HEIGHT_PT && inner >= 176.0 {
-        let detail_h = paste_text_lines(detail, spec.body_size, inner).to_f32() * 17.0
-        let height = (spec.padding_y + spec.gap) * 2.0 + PASTE_HEADER_H + detail_h + PASTE_ACTION_H
+    if pane_height >= PASTE_CARD_REGULAR_MIN_HEIGHT_PT * sc && inner >= 176.0 * sc {
+        let detail_h = paste_text_lines(detail, spec.body_size, inner).to_f32() * 17.0 * sc
+        let height = (spec.padding_y + spec.gap) * 2.0 + header_h + detail_h + action_h
         if height <= room {
             let preview = paste_preview(prompt, safepaste_preview_hidden(state))
-            let preview_h = spec.well_padding_y * 2.0 + preview.shown.to_f32() * PASTE_PREVIEW_LINE_H
-            if preview.more { preview_h += PASTE_MORE_H }
+            let preview_h = spec.well_padding_y * 2.0 + preview.shown.to_f32() * preview_line_h
+            if preview.more { preview_h += more_h }
             if height + spec.gap + preview_h <= room {
                 height += spec.gap + preview_h
             } else {
                 preview_h = 0.0
             }
             let card = ui.Rect.new((pane_width - width) * 0.5, (pane_height - height) * 0.5, width, height)
-            let button_w = (inner - PASTE_ACTION_GAP) * 0.5
-            let cancel_btn = ui.Rect.new(card.x + spec.padding_x, card.bottom() - spec.padding_y - PASTE_ACTION_H, button_w, PASTE_ACTION_H)
+            let button_w = (inner - action_gap) * 0.5
+            let cancel_btn = ui.Rect.new(card.x + spec.padding_x, card.bottom() - spec.padding_y - action_h, button_w, action_h)
             return PasteCardLayout {
-                spec, detail: move detail, detail_h, preview, preview_h, card, show_buttons: true,
-                cancel_btn, confirm_btn: cancel_btn.offset(button_w + PASTE_ACTION_GAP, 0.0),
+                spec, scale: sc, detail: move detail, detail_h, preview, preview_h, card, show_buttons: true,
+                cancel_btn, confirm_btn: cancel_btn.offset(button_w + action_gap, 0.0),
             }
         }
     }
-    let fallback = if paste_card_fits(PASTE_CARD_COMPACT, detail, pane_width, pane_height) {
-        PASTE_CARD_COMPACT
-    } else { PASTE_CARD_TIGHT }
-    PasteCardLayout { spec: fallback, detail: move detail }
+    let fallback = if paste_card_fits(paste_scale_spec(PASTE_CARD_COMPACT, sc), detail, pane_width, pane_height, sc) {
+        paste_scale_spec(PASTE_CARD_COMPACT, sc)
+    } else { paste_scale_spec(PASTE_CARD_TIGHT, sc) }
+    PasteCardLayout { spec: fallback, scale: sc, detail: move detail }
 }
 
 priv fn srgb_appearance(ground: vt.Rgb) -> ThemeKind {
@@ -2745,13 +2773,14 @@ priv fn overlay_pill_style<Msg>(
     theme: Theme,
     padding: ui.Insets,
     frost: FrostMode,
+    scale: f32,
 ) -> ui.StyleId {
     v.style(ui.Style {
         pad: padding,
         corners: .Capsule,
         blocks_input: false,
-        shadow_blur: 24.0,
-        shadow_dy: 8.0,
+        shadow_blur: 24.0 * scale,
+        shadow_dy: 8.0 * scale,
         shadow_alpha: if srgb_appearance(theme.bg) is .Dark { 0.48 } else { 0.20 },
         ..overlay_surface(theme, frost)
     })
@@ -2760,8 +2789,9 @@ priv fn overlay_pill_style<Msg>(
 /// Computes the cell budget for the 11 pt mono link-preview pill from the pane's rendered grid
 /// width, returning 0 when the pane is too narrow to show a readable pill without overflowing.
 priv fn link_preview_max_cells(grid_width: f32, cell_width: f32, font_size_pt: f32) -> u64 {
-    let preview_cell_width = cell_width * (LINK_PREVIEW_FONT_PT / font_size_pt)
-    let chrome_width = (LINK_PREVIEW_MARGIN_PT + LINK_PREVIEW_PADDING_X_PT + OVERLAY_BORDER_PT) * 2.0
+    let sc: f32 = find_scale(font_size_pt)
+    let preview_cell_width = cell_width * ((LINK_PREVIEW_FONT_PT * sc) / font_size_pt)
+    let chrome_width = (LINK_PREVIEW_MARGIN_PT + LINK_PREVIEW_PADDING_X_PT + OVERLAY_BORDER_PT) * sc * 2.0
     let available_width = grid_width - chrome_width
     if !std.f32.is_finite(preview_cell_width)
         || !std.f32.is_finite(available_width)
@@ -2790,8 +2820,9 @@ priv fn emit_link_preview<Msg>(
     label: str,
     vertical: ui.Justify,
 ) {
+    let sc: f32 = find_scale(state.font_size_pt)
     v.col("term_link_preview_wrap", ui.Box {
-        style: v.style(ui.Style { pad: ui.Insets.all(LINK_PREVIEW_MARGIN_PT) }),
+        style: v.style(ui.Style { pad: ui.Insets.all(LINK_PREVIEW_MARGIN_PT * sc) }),
         w: .Fill,
         h: .Fill,
         align: .Start,
@@ -2802,16 +2833,17 @@ priv fn emit_link_preview<Msg>(
             style: overlay_pill_style(
                 mut v,
                 state.snap_theme,
-                ui.Insets.xy(LINK_PREVIEW_PADDING_X_PT, 0.0),
+                ui.Insets.xy(LINK_PREVIEW_PADDING_X_PT * sc, 0.0),
                 pane_frost(state),
+                sc,
             ),
             w: .Hug,
-            h: .Fixed { pt: LINK_PREVIEW_HEIGHT_PT },
+            h: .Fixed { pt: LINK_PREVIEW_HEIGHT_PT * sc },
             align: .Center,
         }) { v =>
             let text_style = v.style(ui.Style {
                 color: .Some(srgb_to_ui(state.snap_theme.fg, 0.88)),
-                font: ui.Font { scale: 1.0, face: state.mono_face, size_pt: LINK_PREVIEW_FONT_PT, explicit_face: true },
+                font: ui.Font { scale: 1.0, face: state.mono_face, size_pt: LINK_PREVIEW_FONT_PT * sc, explicit_face: true },
                 text_trim: .Cap,
             })
             v.text("label", label, text_style)
@@ -2830,21 +2862,29 @@ priv struct FindPillLayout {
 
 priv const FIND_RIGHT_PAD: f32 = 6.0
 
-priv fn find_pill_layout(pane_width: f32, query_len: u64) -> FindPillLayout {
-    let avail = std.f32.max(0.0, pane_width - FIND_PILL_MARGIN_PT * 2.0)
-    let extra: f32 = if query_len > 12 { (query_len - 12).to_f32() * 7.5 } else { 0.0 }
-    let width = std.f32.min(avail, std.f32.min(FIND_PILL_MAX_WIDTH_PT, FIND_PILL_MIN_WIDTH_PT + extra))
-    let pill = ui.Rect.new(pane_width - FIND_PILL_MARGIN_PT - width, FIND_PILL_MARGIN_PT, width, FIND_PILL_HEIGHT_PT)
-    let y = pill.y + (pill.h - 22.0) * 0.5
-    let close_btn = ui.Rect.new(pill.right() - FIND_RIGHT_PAD - 22.0, y, 22.0, 22.0)
-    let next_btn = close_btn.offset(-24.0, 0.0)
-    let prev_btn = next_btn.offset(-23.0, 0.0)
-    let case_btn = ui.Rect.new(prev_btn.x - 26.0, y, 24.0, 22.0)
-    FindPillLayout { pill, show_controls: width >= 220.0, case_btn, prev_btn, next_btn, close_btn }
+priv fn find_scale(font_pt: f32) -> f32 {
+    let s: f32 = font_pt / 16.0
+    if !std.f32.is_finite(s) || s < 0.6 { 0.6 } else if s > 2.5 { 2.5 } else { s }
+}
+
+priv fn find_pill_layout(pane_width: f32, query_len: u64, font_pt: f32) -> FindPillLayout {
+    let sc: f32 = find_scale(font_pt)
+    let margin: f32 = FIND_PILL_MARGIN_PT * sc
+    let avail = std.f32.max(0.0, pane_width - margin * 2.0)
+    let extra: f32 = if query_len > 12 { (query_len - 12).to_f32() * 7.5 * sc } else { 0.0 }
+    let width = std.f32.min(avail, std.f32.min(FIND_PILL_MAX_WIDTH_PT * sc, FIND_PILL_MIN_WIDTH_PT * sc + extra))
+    let pill = ui.Rect.new(pane_width - margin - width, margin, width, FIND_PILL_HEIGHT_PT * sc)
+    let btn: f32 = 22.0 * sc
+    let y = pill.y + (pill.h - btn) * 0.5
+    let close_btn = ui.Rect.new(pill.right() - FIND_RIGHT_PAD * sc - btn, y, btn, btn)
+    let next_btn = close_btn.offset(-24.0 * sc, 0.0)
+    let prev_btn = next_btn.offset(-23.0 * sc, 0.0)
+    let case_btn = ui.Rect.new(prev_btn.x - 26.0 * sc, y, 24.0 * sc, btn)
+    FindPillLayout { pill, show_controls: width >= 220.0 * sc, case_btn, prev_btn, next_btn, close_btn }
 }
 
 priv fn emit_overlay_icon<Msg>(
-    mut v: ui.View<Msg>, name: str, fallback: str, side: f32, pt: f32, ink: ui.Color,
+    mut v: ui.View<Msg>, name: str, fallback: str, side: f32, pt: f32, face: u8, ink: ui.Color,
 ) {
     if std.os.target() is .MacOs {
         v.icon_styled("icon", name, ui.Size { w: side, h: side }, ui.IconSpec {
@@ -2853,18 +2893,18 @@ priv fn emit_overlay_icon<Msg>(
     } else {
         v.text_box("icon", fallback, .Fixed { pt: side }, .Fixed { pt: side }, v.style(ui.Style {
             color: .Some(ink),
-            font: ui.Font.aligned(pt, ui.FACE_MEDIUM, .Center),
+            font: ui.Font.aligned(pt, face, .Center),
             text_trim: .Cap,
         }))
     }
     v.decorative()
 }
 
-priv fn emit_find_caret<Msg>(mut v: ui.View<Msg>, theme: Theme) {
+priv fn emit_find_caret<Msg>(mut v: ui.View<Msg>, theme: Theme, scale: f32) {
     v.rect("caret", ui.Box {
         style: v.style(ui.Style { bg: .Some(srgb_to_ui(theme.cursor, 1.0)), corners: .Capsule }),
-        w: .Fixed { pt: 1.5 },
-        h: .Fixed { pt: 15.0 },
+        w: .Fixed { pt: 1.5 * scale },
+        h: .Fixed { pt: 15.0 * scale },
     })
     v.decorative()
 }
@@ -2876,7 +2916,8 @@ priv fn emit_find_button<Msg>(
     let dark = appearance is .Dark
     let active = (hit is .FindCase) && fb.case_sensitive
     let disabled = ((hit is .FindPrev) || (hit is .FindNext)) && fb.matches.is_empty()
-    let style = ui.Style { corners: .Squircle, radius: 6.0, overlay: true, blocks_input: false }
+    let sc: f32 = find_scale(state.font_size_pt)
+    let style = ui.Style { corners: .Squircle, radius: 6.0 * sc, overlay: true, blocks_input: false }
     let ink = overlay_ink(state.snap_theme, 0.72)
     if active {
         let panel = overlay_panel_fill(state.snap_theme.bg, appearance, 1.0)
@@ -2900,32 +2941,34 @@ priv fn emit_find_button<Msg>(
             .FindCase => {
                 v.text("label", "Aa", v.style(ui.Style {
                     color: .Some(ink),
-                    font: ui.Font.sized(11.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }),
+                    font: ui.Font.sized(11.5 * sc, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }),
                     text_trim: .Cap,
                 }))
             }
-            .FindPrev => emit_overlay_icon(mut v, "chevron.up", "↑", 14.0, 10.5, ink),
-            .FindNext => emit_overlay_icon(mut v, "chevron.down", "↓", 14.0, 10.5, ink),
-            .FindClose => emit_overlay_icon(mut v, "xmark", "×", 14.0, 10.0, ink),
+            .FindPrev => emit_overlay_icon(mut v, "chevron.up", "\u{f077}", 14.0 * sc, 10.5 * sc, state.mono_face, ink),
+            .FindNext => emit_overlay_icon(mut v, "chevron.down", "\u{f078}", 14.0 * sc, 10.5 * sc, state.mono_face, ink),
+            .FindClose => emit_overlay_icon(mut v, "xmark", "\u{f00d}", 14.0 * sc, 10.0 * sc, state.mono_face, ink),
             _ => {}
         }
     }
 }
 
 priv fn emit_find_pill<Msg>(mut v: ui.View<Msg>, state: PaneState, find_bar: FindBar, pane_width: f32) {
-    let layout = find_pill_layout(pane_width, find_bar.query.len())
+    let sc: f32 = find_scale(state.font_size_pt)
+    let layout = find_pill_layout(pane_width, find_bar.query.len(), state.font_size_pt)
     let dark = srgb_appearance(state.snap_theme.bg) is .Dark
+    let margin: f32 = FIND_PILL_MARGIN_PT * sc
     v.col("term_find_wrap", ui.Box {
         style: v.style(ui.Style {
-            pad: ui.Insets { left: FIND_PILL_MARGIN_PT, top: FIND_PILL_MARGIN_PT, right: FIND_PILL_MARGIN_PT, bottom: 0.0 },
+            pad: ui.Insets { left: margin, top: margin, right: margin, bottom: 0.0 },
         }),
         w: .Fill, h: .Hug, align: .End,
     }) { mut v =>
         v.row("term_find_pill", ui.Box {
             style: v.style(ui.Style {
-                pad: ui.Insets { left: 10.0, top: 0.0, right: FIND_RIGHT_PAD, bottom: 0.0 },
-                corners: .Squircle, radius: 11.0, blocks_input: false,
-                shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: if dark { 0.48 } else { 0.20 },
+                pad: ui.Insets { left: 10.0 * sc, top: 0.0, right: FIND_RIGHT_PAD * sc, bottom: 0.0 },
+                corners: .Squircle, radius: 11.0 * sc, blocks_input: false,
+                shadow_blur: 24.0 * sc, shadow_dy: 8.0 * sc, shadow_alpha: if dark { 0.48 } else { 0.20 },
                 ..overlay_surface(state.snap_theme, pane_frost(state))
             }),
             w: .Fixed { pt: layout.pill.w }, h: .Fixed { pt: layout.pill.h }, align: .Center,
@@ -2933,17 +2976,17 @@ priv fn emit_find_pill<Msg>(mut v: ui.View<Msg>, state: PaneState, find_bar: Fin
             let case_label = if find_bar.case_sensitive { ", case sensitive" } else { ", case insensitive" }
             v.describe(0u8, "${a11y_find_desc(find_bar)}${case_label}")
             let quiet_ink = overlay_ink(state.snap_theme, 0.72)
-            emit_overlay_icon(mut v, "magnifyingglass", "⌕", 14.0, 12.5, quiet_ink)
-            v.spacer("icon_gap", .Fixed { pt: 7.0 }, .Hug)
+            emit_overlay_icon(mut v, "magnifyingglass", "\u{f002}", 14.0 * sc, 12.5 * sc, state.mono_face, quiet_ink)
+            v.spacer("icon_gap", .Fixed { pt: 7.0 * sc }, .Hug)
             v.row("query", ui.Box {
                 style: v.style(ui.Style { clip_children: true }),
                 w: .Fill, h: .Fill, align: .Center,
             }) { mut v =>
-                let query_font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+                let query_font = ui.Font.sized(13.0 * sc, ui.FACE_REGULAR)
                 if find_bar.query.is_empty() {
                     if state.focused && !find_bar.all_selected {
-                        emit_find_caret(mut v, state.snap_theme)
-                        v.spacer("caret_gap", .Fixed { pt: 2.0 }, .Hug)
+                        emit_find_caret(mut v, state.snap_theme, sc)
+                        v.spacer("caret_gap", .Fixed { pt: 2.0 * sc }, .Hug)
                     }
                     v.text("q", "Find...", v.style(ui.Style {
                         color: .Some(overlay_ink(state.snap_theme, 0.58)),
@@ -2959,8 +3002,8 @@ priv fn emit_find_pill<Msg>(mut v: ui.View<Msg>, state: PaneState, find_bar: Fin
                     )
                     let chip_style = v.style(ui.Style {
                         bg: .Some(chip_fill),
-                        radius: 5.0,
-                        pad: ui.Insets.xy(4.0, 1.0),
+                        radius: 5.0 * sc,
+                        pad: ui.Insets.xy(4.0 * sc, 1.0 * sc),
                         overlay: true,
                         blocks_input: false,
                     })
@@ -2979,12 +3022,12 @@ priv fn emit_find_pill<Msg>(mut v: ui.View<Msg>, state: PaneState, find_bar: Fin
                         text_trim: .Cap,
                     }))
                     if state.focused {
-                        v.spacer("caret_gap", .Fixed { pt: 1.5 }, .Hug)
-                        emit_find_caret(mut v, state.snap_theme)
+                        v.spacer("caret_gap", .Fixed { pt: 1.5 * sc }, .Hug)
+                        emit_find_caret(mut v, state.snap_theme, sc)
                     }
                 }
             }
-            v.spacer("counter_gap", .Fixed { pt: 6.0 }, .Hug)
+            v.spacer("counter_gap", .Fixed { pt: 6.0 * sc }, .Hug)
             let missed = !find_bar.query.is_empty() && find_bar.matches.is_empty()
             // Fixed-row layout shrinks this sole Hug child to the remaining width; clip overflowing glyphs.
             v.row("cnt", ui.Box {
@@ -2993,21 +3036,21 @@ priv fn emit_find_pill<Msg>(mut v: ui.View<Msg>, state: PaneState, find_bar: Fin
             }) { mut v =>
                 v.text("t", rn_format_find_counter(find_bar), v.style(ui.Style {
                     color: .Some(if missed { ui.Color.from_rgb(if dark { 0xFFA4AC } else { 0x8A2433 }, 1.0) } else { quiet_ink }),
-                    font: ui.Font.sized(11.0, ui.FACE_TABULAR_MONO),
+                    font: ui.Font.sized(11.0 * sc, ui.FACE_TABULAR_MONO),
                     text_trim: .Cap,
                 }))
             }
             if layout.show_controls {
-                v.spacer("divider_gap", .Fixed { pt: 6.0 }, .Hug)
+                v.spacer("divider_gap", .Fixed { pt: 6.0 * sc }, .Hug)
                 v.rect("divider", ui.Box {
                     style: v.style(ui.Style {
                         bg: .Some(if dark { ui.Color.from_rgb(0xFFFFFF, 0.018) } else { ui.Color.from_rgb(0x000000, 0.12) }),
                         overlay: true, blocks_input: false,
                     }),
-                    w: .Fixed { pt: 0.5 }, h: .Fixed { pt: 14.0 },
+                    w: .Fixed { pt: 0.5 * sc }, h: .Fixed { pt: 14.0 * sc },
                 })
                 v.decorative()
-                v.spacer("case_gap", .Fixed { pt: 4.0 }, .Hug)
+                v.spacer("case_gap", .Fixed { pt: 4.0 * sc }, .Hug)
                 emit_find_button(mut v, state, find_bar, "case_btn", .FindCase, layout.case_btn)
                 v.spacer("prev_gap", .Fixed { pt: layout.prev_btn.x - layout.case_btn.right() }, .Hug)
                 emit_find_button(mut v, state, find_bar, "prev_btn", .FindPrev, layout.prev_btn)
@@ -3040,8 +3083,9 @@ priv fn emit_paste_preview<Msg>(
         w: .Fill, h: .Fixed { pt: layout.preview_h },
     }) { mut v =>
         let hidden = safepaste_preview_hidden(state)
+        let sc: f32 = layout.scale
         let line_style = v.style(ui.Style {
-            font: ui.Font.sized(11.5, state.mono_face), text_trim: .Cap,
+            font: ui.Font.sized(11.5 * sc, state.mono_face), text_trim: .Cap,
             color: .Some(if hidden { quiet } else { srgb_to_ui(state.snap_theme.fg, 1.0) }),
         })
         for i in 0..preview.shown {
@@ -3050,15 +3094,15 @@ priv fn emit_paste_preview<Msg>(
             } else {
                 paste_preview_line(prompt.text[preview.starts[i]..preview.ends[i]])
             }
-            v.text_box("line$i", line, .Fill, .Fixed { pt: PASTE_PREVIEW_LINE_H }, line_style)
+            v.text_box("line$i", line, .Fill, .Fixed { pt: PASTE_PREVIEW_LINE_H * sc }, line_style)
         }
         if preview.more {
             let note: str = if prompt.line_count > preview.shown {
                 let rem = prompt.line_count - preview.shown
                 if rem == 1 { "+1 more line" } else { "+${rem} more lines" }
             } else { "…" }
-            v.text_box("more", note, .Fill, .Fixed { pt: PASTE_MORE_H }, v.style(ui.Style {
-                color: .Some(quiet), font: ui.Font.sized(11.0, ui.FACE_REGULAR), text_trim: .Cap,
+            v.text_box("more", note, .Fill, .Fixed { pt: PASTE_MORE_H * sc }, v.style(ui.Style {
+                color: .Some(quiet), font: ui.Font.sized(11.0 * sc, ui.FACE_REGULAR), text_trim: .Cap,
             }))
         }
     }
@@ -3066,17 +3110,17 @@ priv fn emit_paste_preview<Msg>(
 
 priv fn emit_paste_button<Msg>(
     mut v: ui.View<Msg>, key: str, label: str, rect: ui.Rect,
-    fill: ui.Color, edge: Option<ui.Color>, ink: ui.Color,
+    fill: ui.Color, edge: Option<ui.Color>, ink: ui.Color, scale: f32,
 ) {
     v.row(key, ui.Box {
         style: v.style(ui.Style {
-            corners: .Squircle, radius: 9.0, bg: .Some(fill), overlay: true,
+            corners: .Squircle, radius: 9.0 * scale, bg: .Some(fill), overlay: true,
             border: edge, border_w: if edge is .Some(_) { 0.5 } else { 0.0 },
         }),
         w: .Fixed { pt: rect.w }, h: .Fixed { pt: rect.h }, align: .Center, justify: .Center,
     }) { mut v =>
         v.text("label", label, v.style(ui.Style {
-            color: .Some(ink), font: ui.Font.sized(13.0, ui.FACE_MEDIUM), text_trim: .Cap,
+            color: .Some(ink), font: ui.Font.sized(13.0 * scale, ui.FACE_MEDIUM), text_trim: .Cap,
         }))
     }
 }
@@ -3099,11 +3143,12 @@ priv fn emit_paste_actions<Msg>(
     if state.overlay_hover == .Some(.PasteConfirm) {
         confirm = ui.Color.over_srgb(confirm, label_ink, 0.08)
     }
+    let sc: f32 = layout.scale
     v.row("actions", ui.Box {
-        w: .Fill, h: .Fixed { pt: PASTE_ACTION_H }, gap: PASTE_ACTION_GAP, align: .Center, justify: .Center,
+        w: .Fill, h: .Fixed { pt: PASTE_ACTION_H * sc }, gap: PASTE_ACTION_GAP * sc, align: .Center, justify: .Center,
     }) { mut v =>
-        emit_paste_button(mut v, "cancel_btn", "Cancel", layout.cancel_btn, cancel, .Some(edge), primary)
-        emit_paste_button(mut v, "confirm_btn", if risky { "Paste Anyway" } else { "Paste" }, layout.confirm_btn, confirm, .None, label_ink)
+        emit_paste_button(mut v, "cancel_btn", "Cancel", layout.cancel_btn, cancel, .Some(edge), primary, sc)
+        emit_paste_button(mut v, "confirm_btn", if risky { "Paste Anyway" } else { "Paste" }, layout.confirm_btn, confirm, .None, label_ink, sc)
     }
 }
 
@@ -3114,12 +3159,13 @@ priv fn emit_regular_paste<Msg>(
     let risky = prompt.has_control || prompt.has_bracket_end
     let panel = overlay_panel_fill(state.snap_theme.bg, appearance, 1.0)
     let quiet = overlay_ink(state.snap_theme, 0.72)
-    v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: PASTE_HEADER_H }, gap: 8.0, align: .Center }) { mut v =>
+    let sc: f32 = layout.scale
+    v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: PASTE_HEADER_H * sc }, gap: 8.0 * sc, align: .Center }) { mut v =>
         if risky {
-            emit_overlay_icon(mut v, "exclamationmark.triangle.fill", "⚠", 16.0, 15.0,
+            emit_overlay_icon(mut v, "exclamationmark.triangle.fill", "\u{f071}", 16.0 * sc, 15.0 * sc, state.mono_face,
                 ui.Color.from_rgb(if dark { 0xFFCF7E } else { 0x9A5B00 }, 1.0))
         } else {
-            emit_overlay_icon(mut v, "doc.on.clipboard", "⎘", 16.0, 15.0, quiet)
+            emit_overlay_icon(mut v, "doc.on.clipboard", "\u{f0ea}", 16.0 * sc, 15.0 * sc, state.mono_face, quiet)
         }
         v.text("title", PASTE_CARD_TITLE, v.style(ui.Style {
             color: .Some(srgb_to_ui(state.snap_theme.fg, 1.0)),
@@ -3168,13 +3214,13 @@ priv fn emit_safe_paste<Msg>(
                 pad: ui.Insets.xy(spec.padding_x, spec.padding_y),
                 corners: .Squircle,
                 radius: spec.radius,
-                shadow_blur: 56.0,
-                shadow_dy: 20.0,
+                shadow_blur: 56.0 * layout.scale,
+                shadow_dy: 20.0 * layout.scale,
                 shadow_alpha: if appearance is .Dark { 0.58 } else { 0.24 },
                 ..overlay_surface(state.snap_theme, pane_frost(state))
             }),
             w: if layout.show_buttons { .Fixed { pt: layout.card.w } } else { .Fill },
-            max_w: PASTE_CARD_MAX_WIDTH_PT,
+            max_w: PASTE_CARD_MAX_WIDTH_PT * layout.scale,
             h: if layout.show_buttons { .Fixed { pt: layout.card.h } } else { .Hug },
             // Stays positive because a zero `max_h` means no cap.
             max_h: std.f32.max(1.0, pane_height - spec.margin * 2.0),

@@ -11,6 +11,9 @@ Terminal emulator nativo escrito em [Blood](https://github.com/anomalyco/blood),
 - Janela borderless com barra própria e botão de fechar tudo.
 - Zoom por teclado e roda do mouse.
 - Links clicáveis abertos no aplicativo padrão do sistema, notificações OSC 9/99/777 em toast, campainha visual e confirmação ao fechar abas/painéis com processo em execução.
+- Toast "Copiado para o clipboard" ao copiar texto (incluindo copiar ao selecionar).
+- Overlays (buscar, colar seguro, confirmação de fechamento, configurações e toasts) acompanham o zoom da fonte.
+- Terminal sem padding externo: o conteúdo ocupa toda a área do painel.
 - Indicador visual do painel ativo em splits.
 - Suporte a linha de comando no padrão `xdg-terminal-exec`: `-e comando`, `--dir=`, `--title=`, `--app-id=`, `--hold`.
 - Configurações com persistência em `~/.config/bloodterm/settings`:

@@ -3082,7 +3082,7 @@ priv fn se_clear_overlay_pointer(mut state: PaneState) {
 priv fn se_find_hit(state: PaneState, x: f32, y: f32) -> Option<OverlayHit> {
     let .Find(fb) = state.overlay else { return .None }
     let (width, _) = rn_pane_dims(state)
-    let layout = find_pill_layout(width, fb.query.len())
+    let layout = find_pill_layout(width, fb.query.len(), state.font_size_pt)
     if !layout.pill.contains(x, y) { return .None }
     if layout.show_controls {
         if layout.case_btn.contains(x, y) { return .Some(.FindCase) }
