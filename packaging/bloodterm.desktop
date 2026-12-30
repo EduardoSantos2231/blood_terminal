@@ -7,7 +7,7 @@ Exec=bloodterm
 Icon=utilities-terminal
 Terminal=false
 Categories=System;TerminalEmulator;
-StartupNotify=true
+StartupNotify=false
 X-TerminalArgExec=-e
 X-TerminalArgDir=--dir=
 X-TerminalArgTitle=--title=
