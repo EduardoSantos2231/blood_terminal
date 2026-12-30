@@ -223,6 +223,22 @@ pub fn Theme.catppuccin() -> Theme {
     }
 }
 
+/// Builds a theme from a palette-only description (used by user theme plugins).
+pub fn Theme.from_palette(fg: vt.Rgb, bg: vt.Rgb, accent: vt.Rgb, ansi: [vt.Rgb; 16]) -> Theme {
+    Theme {
+        fg,
+        bg,
+        cursor: accent,
+        cursor_text: bg,
+        selection_bg: accent,
+        selection_alpha: 0.35,
+        match_bg: accent,
+        active_match_bg: accent,
+        link_color: accent,
+        ansi,
+    }
+}
+
 /// The theme matching a ThemeKind.
 pub fn Theme.for_kind(kind: ThemeKind) -> Theme {
     match kind {

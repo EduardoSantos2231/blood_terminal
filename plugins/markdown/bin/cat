@@ -1,0 +1,30 @@
+#!/bin/sh
+# BloodTerm markdown plugin: `cat foo.md` renders formatted markdown.
+real=/usr/bin/cat
+[ -x "$real" ] || real=/bin/cat
+md=1
+files=0
+for a in "$@"; do
+  case "$a" in
+    -*) ;;
+    *) files=$((files + 1))
+       case "$a" in
+         *.md|*.markdown|*.MD|*.Markdown) ;;
+         *) md=0 ;;
+       esac ;;
+  esac
+done
+if [ "$md" = "1" ] && [ "$files" -gt 0 ] && [ -n "$BLOODTERM_BIN" ]; then
+  for a in "$@"; do
+    case "$a" in
+      -*) continue ;;
+    esac
+    if [ -f "$a" ]; then
+      "$BLOODTERM_BIN" --render-markdown "$a" || "$real" "$a"
+    else
+      "$real" "$a" || exit 1
+    fi
+  done
+  exit 0
+fi
+exec "$real" "$@"

@@ -16,6 +16,11 @@ Terminal emulator nativo escrito em [Blood](https://github.com/anomalyco/blood),
 - Terminal sem padding externo: o conteúdo ocupa toda a área do painel.
 - Indicador visual do painel ativo em splits.
 - Suporte a linha de comando no padrão `xdg-terminal-exec`: `-e comando`, `--dir=`, `--title=`, `--app-id=`, `--hold`.
+- Ecossistema de plugins em `~/.config/bloodterm/plugins/`:
+  - **themes**: arquivos `.theme` adicionam novas paletas de cores ao seletor de temas;
+  - **markdown**: `cat arquivo.md` renderiza o markdown formatado (títulos, listas, código, negrito, links clicáveis) em vez de texto cru;
+  - plugins também podem adicionar comandos via subpasta `bin/`, que é prependida ao `PATH` dos shells abertos pelo BloodTerm.
+- Compatível com prompts ricos como **oh-my-posh** (truecolor, Nerd Font, OSC 7/9;9 e OSC 8).
 - Configurações abertas como uma aba própria (com botão de fechar na barra de abas) e persistidas em `~/.config/bloodterm/settings`:
   - tamanho da fonte;
   - temas: Dark, Light, Nord, Tokyo Night, Gruvbox e Catppuccin, aplicados imediatamente em toda a UI;
@@ -78,10 +83,19 @@ bloodterm.desktop
 
 O arquivo `packaging/bloodterm.desktop` já declara `X-TerminalArgExec=-e`, `X-TerminalArgDir`, `X-TerminalArgTitle`, `X-TerminalArgAppId` e `X-TerminalArgHold`.
 
+## Plugins
+
+O `build.sh` instala os plugins padrão em `~/.config/bloodterm/plugins/` na primeira execução (sem sobrescrever plugins existentes). Detalhes do formato em [`docs/plugins.md`](docs/plugins.md).
+
+- **Tema novo**: crie `~/.config/bloodterm/plugins/themes/meu-tema.theme` com `name`, `dark` e cores `#rrggbb` (`bg`, `fg`, `accent`, `bar`, `tab_active`, `tab_hover`, `muted`, `divider`, `black`, `red`…`bright_white`). O tema aparece no seletor após reiniciar o BloodTerm.
+- **Markdown**: o plugin `markdown` fornece um `cat` que detecta arquivos `.md`/`.markdown` e chama `bloodterm --render-markdown`. Para desativar, use `enabled=0` em `plugins/markdown/plugin.conf`. Para usar o `cat` cru, chame `/usr/bin/cat`.
+
 ## Estrutura
 
 - `app/` — código do aplicativo (`main.blood`, `main_tests.blood`, `package.blood`).
 - `vendor/` — bibliotecas vendorizadas `ui`, `ui.terminal`, `ui.tokens`, `vt` e `pty`.
+- `plugins/` — plugins padrão (`themes` e `markdown`) instalados em `~/.config/bloodterm/plugins/`.
+- `docs/plugins.md` — documentação do ecossistema de plugins.
 - `packaging/bloodterm.desktop` — desktop entry com suporte a `xdg-terminal-exec`.
 - `build.sh` — compilação e instalação local.
 - `assets/screenshots/` — capturas usadas neste README.

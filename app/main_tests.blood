@@ -100,6 +100,11 @@ test "settings hit regions and theme names" {
         hold_on_exit: false,
         title_fallback: "shell".clone(),
         settings_scroll: 0.0,
+        plugin_theme_names: Vec.new<str>(),
+        plugin_palettes: Vec.new<Palette>(),
+        plugin_bin_dirs: Vec.new<str>(),
+        shell_path: "",
+        self_bin: "bloodterm".clone(),
     }
     let rh = set_row_h(app)
     let y0 = set_panel_y(app)
@@ -176,6 +181,11 @@ test "scrollback presets and confirm hit regions" {
         hold_on_exit: false,
         title_fallback: "shell".clone(),
         settings_scroll: 0.0,
+        plugin_theme_names: Vec.new<str>(),
+        plugin_palettes: Vec.new<Palette>(),
+        plugin_bin_dirs: Vec.new<str>(),
+        shell_path: "",
+        self_bin: "bloodterm".clone(),
     }
     let by = confirm_btn_y(app) + confirm_btn_h(app) * 0.5
     assert confirm_hit(app, confirm_cancel_x(app) + 10.0, by) == 1u8
@@ -193,4 +203,19 @@ test "default shortcuts and wheel zoom binding" {
     assert round.kind == 1u8
     assert round.mods == SC_CTRL
     assert normalize_key(84i32) == 116i32
+}
+
+test "plugin theme palette parsing and markdown rendering" {
+    assert parse_hex_u32("#7aa2f7") == .Some(0x7aa2f7u32)
+    assert parse_hex_u32("00ff00") == .Some(0x00ff00u32)
+    assert parse_hex_u32("#xyz") is .None
+    assert file_stem("dracula.theme") == "dracula"
+    assert plugin_conf_enabled("enabled=1\n") == true
+    assert plugin_conf_enabled("enabled=0\n") == false
+    let bold = md_inline("**oi**")
+    assert bold.contains("\x1b[1m")
+    let rendered = md_render("# Título\n\n- item `code`\n")
+    assert rendered.contains("\x1b[1;38;2;122;162;247m")
+    assert rendered.contains("Título")
+    assert rendered.contains("\x1b[38;2;158;206;106mcode")
 }

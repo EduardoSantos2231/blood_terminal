@@ -81,6 +81,35 @@ struct Tab {
 }
 
 @derive(Copy)
+struct Palette {
+    bg: u32,
+    fg: u32,
+    accent: u32,
+    bar: u32,
+    tab_active: u32,
+    tab_hover: u32,
+    muted: u32,
+    divider: u32,
+    black: u32,
+    red: u32,
+    green: u32,
+    yellow: u32,
+    blue: u32,
+    magenta: u32,
+    cyan: u32,
+    white: u32,
+    bright_black: u32,
+    bright_red: u32,
+    bright_green: u32,
+    bright_yellow: u32,
+    bright_blue: u32,
+    bright_magenta: u32,
+    bright_cyan: u32,
+    bright_white: u32,
+    dark: bool,
+}
+
+@derive(Copy)
 struct Shortcut {
     /// 0 = key chord, 1 = wheel up, 2 = wheel down.
     kind: u8,
@@ -127,11 +156,97 @@ struct App {
     hold_on_exit: bool,
     title_fallback: str,
     settings_scroll: f32,
+    plugin_theme_names: Vec<str>,
+    plugin_palettes: Vec<Palette>,
+    plugin_bin_dirs: Vec<str>,
+    shell_path: str,
+    self_bin: str,
 }
 
 // ---- palette ----------------------------------------------------------------------------
 
+fn hex_color(v: u32) -> ui.Color { ui.Color.from_rgb(v, 1.0) }
+
+fn default_palette() -> Palette {
+    Palette {
+        bg: 0x0f1116u32,
+        fg: 0xe6edf3u32,
+        accent: 0x7aa2f7u32,
+        bar: 0x161b22u32,
+        tab_active: 0x21262du32,
+        tab_hover: 0x1c2128u32,
+        muted: 0x8b949eu32,
+        divider: 0x30363du32,
+        black: 0x2c2d34u32,
+        red: 0xf7768eu32,
+        green: 0x9ece6au32,
+        yellow: 0xe0af68u32,
+        blue: 0x7aa2f7u32,
+        magenta: 0xbb9af7u32,
+        cyan: 0x7dcfffu32,
+        white: 0xc0caf5u32,
+        bright_black: 0x414868u32,
+        bright_red: 0xf7768eu32,
+        bright_green: 0x9ece6au32,
+        bright_yellow: 0xe0af68u32,
+        bright_blue: 0x7aa2f7u32,
+        bright_magenta: 0xbb9af7u32,
+        bright_cyan: 0x7dcfffu32,
+        bright_white: 0xc0caf5u32,
+        dark: true,
+    }
+}
+
+fn theme_count(app: App) -> u8 {
+    let n: u64 = 6u64 + app.plugin_palettes.len()
+    if n > 250u64 { 250u8 } else { n.to_u8() }
+}
+
+fn theme_display_name(app: App, id: u8) -> str {
+    if id >= 6u8 {
+        let idx: u64 = (id - 6u8).to_u64()
+        if idx < app.plugin_theme_names.len() { return app.plugin_theme_names[idx].clone() }
+    }
+    theme_name(id)
+}
+
+fn theme_name_max_len(app: App) -> u64 {
+    let m: u64 = 13u64
+    for i in 0..app.plugin_theme_names.len() {
+        let l: u64 = app.plugin_theme_names[i].len()
+        if l > m { m = l }
+    }
+    m
+}
+
+fn palette_for_theme(app: App) -> Option<Palette> {
+    if app.theme_id >= 6u8 {
+        let idx: u64 = (app.theme_id - 6u8).to_u64()
+        if idx < app.plugin_palettes.len() { return .Some(app.plugin_palettes[idx]) }
+    }
+    .None
+}
+
+fn plugin_palette_or_default(app: App) -> Palette {
+    match palette_for_theme(app) {
+        .Some(p) => p,
+        .None => default_palette(),
+    }
+}
+
+fn rgb_from_hex(v: u32) -> vt.Rgb {
+    vt.Rgb { r: ((v >> 16u32) & 0xffu32).to_u8(), g: ((v >> 8u32) & 0xffu32).to_u8(), b: (v & 0xffu32).to_u8() }
+}
+
+fn ansi_from_palette(p: Palette) -> [vt.Rgb; 16] {
+    [rgb_from_hex(p.black), rgb_from_hex(p.red), rgb_from_hex(p.green), rgb_from_hex(p.yellow),
+     rgb_from_hex(p.blue), rgb_from_hex(p.magenta), rgb_from_hex(p.cyan), rgb_from_hex(p.white),
+     rgb_from_hex(p.bright_black), rgb_from_hex(p.bright_red), rgb_from_hex(p.bright_green), rgb_from_hex(p.bright_yellow),
+     rgb_from_hex(p.bright_blue), rgb_from_hex(p.bright_magenta), rgb_from_hex(p.bright_cyan), rgb_from_hex(p.bright_white)]
+}
+
 fn c_bar(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).bar) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0xeef1f5u32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0x272c36u32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0x16161eu32, 1.0) }
@@ -141,6 +256,7 @@ fn c_bar(app: App) -> ui.Color {
 }
 
 fn c_tab_active(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).tab_active) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0xffffffu32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0x3b4252u32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0x24283bu32, 1.0) }
@@ -150,6 +266,7 @@ fn c_tab_active(app: App) -> ui.Color {
 }
 
 fn c_tab_hover(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).tab_hover) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0xe6eaf0u32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0x343b48u32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0x1f2335u32, 1.0) }
@@ -159,6 +276,7 @@ fn c_tab_hover(app: App) -> ui.Color {
 }
 
 fn c_pane_bg(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).bg) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0xfafbfdu32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0x2e3440u32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0x1a1b26u32, 1.0) }
@@ -168,6 +286,7 @@ fn c_pane_bg(app: App) -> ui.Color {
 }
 
 fn c_text(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).fg) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0x1f2328u32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0xd8dee9u32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0xc0caf5u32, 1.0) }
@@ -177,6 +296,7 @@ fn c_text(app: App) -> ui.Color {
 }
 
 fn c_muted(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).muted) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0x6e7781u32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0x8f9bb0u32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0x7f8ab8u32, 1.0) }
@@ -186,6 +306,7 @@ fn c_muted(app: App) -> ui.Color {
 }
 
 fn c_accent(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).accent) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0x2f6febu32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0x88c0d0u32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0x7aa2f7u32, 1.0) }
@@ -195,6 +316,7 @@ fn c_accent(app: App) -> ui.Color {
 }
 
 fn c_divider(app: App) -> ui.Color {
+    if app.theme_id >= 6u8 { return hex_color(plugin_palette_or_default(app).divider) }
     if app.theme_id == 1u8 { ui.Color.from_rgb(0xd0d7deu32, 1.0) }
     else if app.theme_id == 2u8 { ui.Color.from_rgb(0x434c5eu32, 1.0) }
     else if app.theme_id == 3u8 { ui.Color.from_rgb(0x3b4261u32, 1.0) }
@@ -586,8 +708,17 @@ fn theme_name(id: u8) -> str {
     else { "Dark".clone() }
 }
 
-fn configure_state(mut state: ui.terminal.PaneState, theme_id: u8, copy_on_select: bool, cursor_blink: bool) {
-    if theme_id == 1u8 {
+fn configure_state(mut state: ui.terminal.PaneState, theme_id: u8, copy_on_select: bool, cursor_blink: bool, plugin_palette: Option<Palette>) {
+    if theme_id >= 6u8 {
+        match plugin_palette {
+            .Some(p) => {
+                let th = ui.terminal.Theme.from_palette(rgb_from_hex(p.fg), rgb_from_hex(p.bg), rgb_from_hex(p.accent), ansi_from_palette(p))
+                let kind: ui.terminal.ThemeKind = if p.dark { ui.terminal.ThemeKind.Dark } else { ui.terminal.ThemeKind.Light }
+                state.set_custom_theme(move th, kind)
+            },
+            .None => { state.set_theme(ui.terminal.ThemeKind.Dark) },
+        }
+    } else if theme_id == 1u8 {
         state.set_theme(ui.terminal.ThemeKind.Light)
     } else if theme_id == 2u8 {
         state.set_custom_theme(ui.terminal.Theme.nord(), ui.terminal.ThemeKind.Dark)
@@ -605,13 +736,142 @@ fn configure_state(mut state: ui.terminal.PaneState, theme_id: u8, copy_on_selec
 }
 
 fn App.apply_prefs(mut app: App) {
+    let tid: u8 = app.theme_id
+    let cos: bool = app.copy_on_select
+    let cb: bool = app.cursor_blink
+    let pal: Option<Palette> = palette_for_theme(app)
     for ti in 0..app.tabs.len() {
         let np = app.tabs[ti].panes.len()
         for pi in 0..np {
-            configure_state(mut app.tabs[ti].panes[pi].state, app.theme_id, app.copy_on_select, app.cursor_blink)
+            configure_state(mut app.tabs[ti].panes[pi].state, tid, cos, cb, pal)
             app.tabs[ti].panes[pi].allow_clipboard_read = app.clipboard_read
         }
     }
+}
+
+fn plugins_dir() -> str needs { std.sys.Env } {
+    std.text.concat(settings_dir(), "/plugins")
+}
+
+fn parse_hex_u32(s: str) -> Option<u32> {
+    let t: str = s.trim()
+    if t.len() == 0u64 { return .None }
+    let start: u64 = if t.byte(0u64) == '#' { 1u64 } else { 0u64 }
+    let n: u64 = t.len() - start
+    if n == 0u64 || n > 8u64 { return .None }
+    let v: u32 = 0u32
+    let i: u64 = start
+    while i < t.len() {
+        let b: u8 = t.byte(i)
+        let d: u32 = if b >= 48u8 && b <= 57u8 { (b - 48u8).to_u32() }
+            else if b >= 65u8 && b <= 70u8 { (b - 55u8).to_u32() }
+            else if b >= 97u8 && b <= 102u8 { (b - 87u8).to_u32() }
+            else { return .None }
+        v = (v << 4u32) | d
+        i += 1u64
+    }
+    .Some(v & 0x00ff_ffffu32)
+}
+
+fn file_stem(name: str) -> str {
+    let dot: i64 = -1i64
+    for i in 0..name.len() {
+        if name.byte(i) == '.' { dot = i.to_i64() }
+    }
+    if dot > 0i64 { name[0u64..dot.to_u64()].clone() } else { name.clone() }
+}
+
+fn plugin_conf_enabled(txt: str) -> bool {
+    let enabled = true
+    for line in txt.lines() {
+        let t: str = line.trim()
+        if t.len() == 0u64 || t.starts_with("#") { continue }
+        let kv: Vec<str> = t.split("=")
+        if kv.len() >= 2u64 && kv[0].trim() == "enabled" {
+            let v: str = kv[1].trim()
+            enabled = v == "1" || v == "true" || v == "yes" || v == "on"
+        }
+    }
+    enabled
+}
+
+fn parse_theme_palette(path: str, fallback_name: str) -> Option<(str, Palette)> needs { std.sys.Fs } {
+    let txt = try { std.sys.Fs.read_text(path)? } catch { _ => return .None }
+    let p = default_palette()
+    let name: str = fallback_name.clone()
+    for line in txt.lines() {
+        let t: str = line.trim()
+        if t.len() == 0u64 || t.starts_with("#") { continue }
+        let kv: Vec<str> = t.split("=")
+        if kv.len() < 2u64 { continue }
+        let k: str = kv[0].trim()
+        let v: str = kv[1].trim()
+        if k == "name" { name = v.clone() }
+        else if k == "dark" { p.dark = v == "1" || v == "true" || v == "yes" || v == "on" }
+        else if k == "bg" { if parse_hex_u32(v) is .Some(c) { p.bg = c } }
+        else if k == "fg" { if parse_hex_u32(v) is .Some(c) { p.fg = c } }
+        else if k == "accent" { if parse_hex_u32(v) is .Some(c) { p.accent = c } }
+        else if k == "bar" { if parse_hex_u32(v) is .Some(c) { p.bar = c } }
+        else if k == "tab_active" { if parse_hex_u32(v) is .Some(c) { p.tab_active = c } }
+        else if k == "tab_hover" { if parse_hex_u32(v) is .Some(c) { p.tab_hover = c } }
+        else if k == "muted" { if parse_hex_u32(v) is .Some(c) { p.muted = c } }
+        else if k == "divider" { if parse_hex_u32(v) is .Some(c) { p.divider = c } }
+        else if k == "black" { if parse_hex_u32(v) is .Some(c) { p.black = c } }
+        else if k == "red" { if parse_hex_u32(v) is .Some(c) { p.red = c } }
+        else if k == "green" { if parse_hex_u32(v) is .Some(c) { p.green = c } }
+        else if k == "yellow" { if parse_hex_u32(v) is .Some(c) { p.yellow = c } }
+        else if k == "blue" { if parse_hex_u32(v) is .Some(c) { p.blue = c } }
+        else if k == "magenta" { if parse_hex_u32(v) is .Some(c) { p.magenta = c } }
+        else if k == "cyan" { if parse_hex_u32(v) is .Some(c) { p.cyan = c } }
+        else if k == "white" { if parse_hex_u32(v) is .Some(c) { p.white = c } }
+        else if k == "bright_black" { if parse_hex_u32(v) is .Some(c) { p.bright_black = c } }
+        else if k == "bright_red" { if parse_hex_u32(v) is .Some(c) { p.bright_red = c } }
+        else if k == "bright_green" { if parse_hex_u32(v) is .Some(c) { p.bright_green = c } }
+        else if k == "bright_yellow" { if parse_hex_u32(v) is .Some(c) { p.bright_yellow = c } }
+        else if k == "bright_blue" { if parse_hex_u32(v) is .Some(c) { p.bright_blue = c } }
+        else if k == "bright_magenta" { if parse_hex_u32(v) is .Some(c) { p.bright_magenta = c } }
+        else if k == "bright_cyan" { if parse_hex_u32(v) is .Some(c) { p.bright_cyan = c } }
+        else if k == "bright_white" { if parse_hex_u32(v) is .Some(c) { p.bright_white = c } }
+    }
+    .Some((name, p))
+}
+
+fn load_plugins(mut app: App) needs { std.sys.Fs, std.sys.Env } {
+    let root: str = plugins_dir()
+    let entries = try { std.sys.Fs.list(root.clone())? } catch { _ => return }
+    for e in entries {
+        if e.hidden || !(e.kind is .Dir) { continue }
+        let pdir: str = std.text.concat(root.clone(), std.text.concat("/", e.name.clone()))
+        let conf_path: str = std.text.concat(pdir.clone(), "/plugin.conf")
+        let conf = try { std.sys.Fs.read_text(conf_path)? } catch { _ => continue }
+        if !plugin_conf_enabled(conf) { continue }
+        let bindir: str = std.text.concat(pdir.clone(), "/bin")
+        let bin_ok: bool = try { std.sys.Fs.exists(bindir.clone())? } catch { std.sys.IoError { .. } => false }
+        if bin_ok { app.plugin_bin_dirs.push(bindir) }
+        let files = try { std.sys.Fs.list(pdir.clone())? } catch { _ => Vec.new<std.sys.DirEntry>() }
+        for f in files {
+            if f.kind is .File && f.name.ends_with(".theme") {
+                let fpath: str = std.text.concat(pdir.clone(), std.text.concat("/", f.name.clone()))
+                if parse_theme_palette(fpath, file_stem(f.name)) is .Some(tp) {
+                    app.plugin_theme_names.push(tp.0)
+                    app.plugin_palettes.push(tp.1)
+                }
+            }
+        }
+    }
+}
+
+fn App.setup_shell_path(mut app: App) needs { std.sys.Env } {
+    let base: str = std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin"
+    let full: str = base
+    let n: u64 = app.plugin_bin_dirs.len()
+    let i: u64 = 0u64
+    while i < n {
+        let j: u64 = n - 1u64 - i
+        full = std.text.concat(app.plugin_bin_dirs[j].clone(), std.text.concat(":", full))
+        i += 1u64
+    }
+    app.shell_path = full
 }
 
 fn settings_dir() -> str needs { std.sys.Env } {
@@ -630,7 +890,7 @@ fn load_prefs(mut app: App) needs { std.sys.Fs, std.sys.Env } {
             app.font_pt = clamp_font_size((std.num.parse_f64(line[5..].clone()) ?? FONT_PT.to_f64()).to_f32())
         } else if line.starts_with("theme=") {
             let v: u64 = std.num.parse_u64(line[6..].clone()) ?? 0u64
-            if v < THEME_COUNT.to_u64() { app.theme_id = v.to_u8() }
+            if v < theme_count(app).to_u64() { app.theme_id = v.to_u8() } else { app.theme_id = 0u8 }
         } else if line.starts_with("blink=") {
             app.cursor_blink = line[6..].clone() == "1"
         } else if line.starts_with("copy=") {
@@ -1196,10 +1456,12 @@ fn initial_grid(metrics: ui.terminal.CellMetrics, w: f32, h: f32) -> (u64, u64) 
     (rows, cols)
 }
 
-fn spawn_proc(uid: u64, program: str, args: Vec<str>, cwd: str, rows: u64, cols: u64) -> ProcSlot needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+fn spawn_proc(uid: u64, program: str, args: Vec<str>, cwd: str, rows: u64, cols: u64, shell_path: str, self_bin: str) -> ProcSlot needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
     let env_set: Vec<(str, str)> = Vec.new<(str, str)>()
     env_set.push(("TERM", "xterm-256color"))
     env_set.push(("COLORTERM", "truecolor"))
+    env_set.push(("BLOODTERM_BIN", self_bin.clone()))
+    if shell_path.len() > 0u64 { env_set.push(("PATH", shell_path.clone())) }
     let opts: pty.SpawnOptions = pty.SpawnOptions {
         cwd: cwd.clone(),
         env: pty.EnvPolicy.Overlay { set: env_set, unset: Vec.new<str>() },
@@ -1255,9 +1517,9 @@ fn take_launch_command(mut app: App) -> (str, Vec<str>) {
     }
 }
 
-fn make_pane(sh: ui.Window, metrics: ui.terminal.CellMetrics, font_pt: f32, mono: u8, bold: u8, italic: u8, bold_italic: u8, rows: u64, cols: u64, uid: u64, theme_id: u8, copy_on_select: bool, cursor_blink: bool, scrollback_lines: u64, allow_clipboard_read: bool) -> PaneSlot needs { ui.WindowHost } {
+fn make_pane(sh: ui.Window, metrics: ui.terminal.CellMetrics, font_pt: f32, mono: u8, bold: u8, italic: u8, bold_italic: u8, rows: u64, cols: u64, uid: u64, theme_id: u8, copy_on_select: bool, cursor_blink: bool, scrollback_lines: u64, allow_clipboard_read: bool, plugin_palette: Option<Palette>) -> PaneSlot needs { ui.WindowHost } {
     let state: ui.terminal.PaneState = ui.terminal.PaneState.with_scrollback(rows, cols, ui.terminal.ThemeKind.Dark, scrollback_lines, ui.terminal.HostPlatform.current())
-    configure_state(mut state, theme_id, copy_on_select, cursor_blink)
+    configure_state(mut state, theme_id, copy_on_select, cursor_blink, plugin_palette)
     state.set_metrics(metrics, font_pt)
     state.mono_face = mono
     state.bold_face = bold
@@ -1437,13 +1699,13 @@ fn App.new_tab(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64) 
     let (program, args) = take_launch_command(mut app)
     let start_dir: str = active_cwd(app)
     let made_proc = try {
-        spawn_proc(uid, program, args, start_dir, rows, cols)?
+        spawn_proc(uid, program, args, start_dir, rows, cols, app.shell_path.clone(), app.self_bin.clone())?
     } catch {
         std.sys.IoError { .. } => return false,
     }
     procs.push(move made_proc)
     app.next_uid = uid + 1u64
-    let pane = make_pane(sh, app.metrics, app.font_pt, app.reg_face, app.bold_face, app.italic_face, app.bold_italic_face, rows, cols, uid, app.theme_id, app.copy_on_select, app.cursor_blink, app.scrollback_lines, app.clipboard_read)
+    let pane = make_pane(sh, app.metrics, app.font_pt, app.reg_face, app.bold_face, app.italic_face, app.bold_italic_face, rows, cols, uid, app.theme_id, app.copy_on_select, app.cursor_blink, app.scrollback_lines, app.clipboard_read, palette_for_theme(app))
     let panes: Vec<PaneSlot> = Vec.new<PaneSlot>()
     panes.push(move pane)
     let nodes: Vec<LNode> = Vec.new<LNode>()
@@ -1460,13 +1722,13 @@ fn App.split_active(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: 
     let uid = app.next_uid
     let start_dir: str = active_cwd(app)
     let made_proc = try {
-        spawn_proc(uid, app.shell.clone(), Vec.new<str>(), start_dir, rows, cols)?
+        spawn_proc(uid, app.shell.clone(), Vec.new<str>(), start_dir, rows, cols, app.shell_path.clone(), app.self_bin.clone())?
     } catch {
         std.sys.IoError { .. } => return false,
     }
     procs.push(move made_proc)
     app.next_uid = uid + 1u64
-    let pane = make_pane(sh, app.metrics, app.font_pt, app.reg_face, app.bold_face, app.italic_face, app.bold_italic_face, rows, cols, uid, app.theme_id, app.copy_on_select, app.cursor_blink, app.scrollback_lines, app.clipboard_read)
+    let pane = make_pane(sh, app.metrics, app.font_pt, app.reg_face, app.bold_face, app.italic_face, app.bold_italic_face, rows, cols, uid, app.theme_id, app.copy_on_select, app.cursor_blink, app.scrollback_lines, app.clipboard_read, palette_for_theme(app))
     let at = app.active_tab
     let _ = Tab.split(mut app.tabs[at], axis, move pane)
     let _ = sync_active(mut app, mut procs, sh, now)
@@ -1744,7 +2006,7 @@ fn set_val_w(app: App) -> f32 {
 
 fn theme_val_w(app: App) -> f32 {
     let f: f32 = set_font(app)
-    let need: f32 = f * 0.95 * 0.65 * 13.0 + 24.0 * (f / FONT_PT)
+    let need: f32 = f * 0.95 * 0.65 * theme_name_max_len(app).to_f32() + 24.0 * (f / FONT_PT)
     let base: f32 = set_val_w(app)
     if need > base { need } else { base }
 }
@@ -1902,7 +2164,7 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
                                 style: vst, align: .Center, justify: .Center,
                             }, { mut v =>
                                 let val_st = v.style(ui.Style { color: .Some(c_accent(app)), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
-                                v.text_box("s_tval", theme_name(app.theme_id), .Fill, .Hug, val_st)
+                                v.text_box("s_tval", theme_display_name(app, app.theme_id), .Fill, .Hug, val_st)
                             })
                             draw_set_btn(mut v, "s_tnext", ">", set_btn_w(app), false, app)
                         })
@@ -2123,6 +2385,174 @@ fn on(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> {
     move cmds
 }
 
+// ---- markdown renderer (plugin CLI mode) ------------------------------------------------
+
+fn md_find_byte(text: str, needle: u8, from: u64) -> i64 {
+    let i: u64 = from
+    while i < text.len() {
+        if text.byte(i) == needle { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+fn md_find_pair(text: str, needle: u8, from: u64) -> i64 {
+    let i: u64 = from
+    while i + 1u64 < text.len() {
+        if text.byte(i) == needle && text.byte(i + 1u64) == needle { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
+}
+
+fn md_inline(text: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if b == 96u8 {
+            let j: i64 = md_find_byte(text, 96u8, i + 1u64)
+            if j >= 0i64 {
+                out.push("\x1b[38;2;158;206;106m")
+                out.push(text[i + 1u64..j.to_u64()])
+                out.push("\x1b[0m")
+                i = j.to_u64() + 1u64
+                continue
+            }
+        } else if b == 42u8 && i + 1u64 < text.len() && text.byte(i + 1u64) == 42u8 {
+            let j: i64 = md_find_pair(text, 42u8, i + 2u64)
+            if j >= 0i64 {
+                out.push("\x1b[1m")
+                out.push(md_inline(text[i + 2u64..j.to_u64()]))
+                out.push("\x1b[0m")
+                i = j.to_u64() + 2u64
+                continue
+            }
+        } else if b == 42u8 || b == 95u8 {
+            let j: i64 = md_find_byte(text, b, i + 1u64)
+            if j > i.to_i64() + 1i64 {
+                out.push("\x1b[3m")
+                out.push(md_inline(text[i + 1u64..j.to_u64()]))
+                out.push("\x1b[0m")
+                i = j.to_u64() + 1u64
+                continue
+            }
+        } else if b == 91u8 {
+            let cb: i64 = md_find_byte(text, 93u8, i + 1u64)
+            if cb >= 0i64 && cb.to_u64() + 1u64 < text.len() && text.byte(cb.to_u64() + 1u64) == 40u8 {
+                let cp: i64 = md_find_byte(text, 41u8, cb.to_u64() + 2u64)
+                if cp >= 0i64 {
+                    let label = text[i + 1u64..cb.to_u64()]
+                    let url = text[cb.to_u64() + 2u64..cp.to_u64()]
+                    out.push("\x1b]8;;")
+                    out.push(url)
+                    out.push("\x07\x1b[4;38;2;122;162;247m")
+                    out.push(md_inline(label))
+                    out.push("\x1b[0m\x1b]8;;\x07")
+                    i = cp.to_u64() + 1u64
+                    continue
+                }
+            }
+        }
+        if b < 128u8 {
+            out.push_byte(b)
+            i += 1u64
+        } else {
+            let d = std.text.decode_char(text, i)
+            let step: u64 = if d.len > 0u64 { d.len } else { 1u64 }
+            out.push(text[i..i + step])
+            i += step
+        }
+    }
+    out
+}
+
+fn md_is_hr(t: str) -> bool {
+    if t.len() < 3u64 { return false }
+    let ch: u8 = t.byte(0u64)
+    if ch != 45u8 && ch != 42u8 && ch != 95u8 { return false }
+    for i in 0..t.len() {
+        let b: u8 = t.byte(i)
+        if b != ch && b != 32u8 { return false }
+    }
+    true
+}
+
+fn md_render(text: str) -> str {
+    let out: str = ""
+    let in_code = false
+    for line in text.lines() {
+        let t: str = line.trim()
+        if t.starts_with("```") || t.starts_with("~~~") {
+            in_code = !in_code
+            continue
+        }
+        if in_code {
+            out.push("\x1b[38;2;170;180;200m  ")
+            out.push(line)
+            out.push("\x1b[0m\n")
+            continue
+        }
+        if t.len() == 0u64 {
+            out.push("\n")
+            continue
+        }
+        let hashes: u64 = 0u64
+        while hashes < t.len() && hashes < 6u64 && t.byte(hashes) == 35u8 { hashes += 1u64 }
+        if hashes > 0u64 && hashes < t.len() && t.byte(hashes) == 32u8 {
+            out.push("\x1b[1;38;2;122;162;247m")
+            out.push(md_inline(t[hashes + 1u64..].trim()))
+            out.push("\x1b[0m\n")
+            continue
+        }
+        if md_is_hr(t) {
+            out.push("\x1b[38;2;90;100;120m────────────────────────────────────────\x1b[0m\n")
+            continue
+        }
+        if t.starts_with("> ") {
+            out.push("\x1b[38;2;120;130;150m│\x1b[0m \x1b[3m")
+            out.push(md_inline(t[2u64..]))
+            out.push("\x1b[0m\n")
+            continue
+        }
+        if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+            let lead: u64 = 0u64
+            while lead < line.len() && line.byte(lead) == 32u8 { lead += 1u64 }
+            let k: u64 = 0u64
+            while k < lead { out.push(" "); k += 1u64 }
+            out.push("\x1b[38;2;122;162;247m•\x1b[0m ")
+            out.push(md_inline(t[2u64..]))
+            out.push("\n")
+            continue
+        }
+        let digits: u64 = 0u64
+        while digits < t.len() && t.byte(digits) >= 48u8 && t.byte(digits) <= 57u8 { digits += 1u64 }
+        if digits > 0u64 && digits + 1u64 < t.len() && t.byte(digits) == 46u8 && t.byte(digits + 1u64) == 32u8 {
+            out.push("\x1b[38;2;122;162;247m")
+            out.push(t[0u64..digits])
+            out.push(".\x1b[0m ")
+            out.push(md_inline(t[digits + 2u64..]))
+            out.push("\n")
+            continue
+        }
+        out.push(md_inline(line))
+        out.push("\n")
+    }
+    out
+}
+
+fn print_markdown_file(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let txt = try { std.sys.Fs.read_text(path.clone())? } catch {
+        _ => {
+            let err: str = "bloodterm: não foi possível ler o arquivo\n"
+            let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(err).view_of())? } catch { _ => {} }
+            return
+        },
+    }
+    let rendered: str = md_render(txt)
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(rendered).view_of())? } catch { _ => {} }
+}
+
 // ---- entry ------------------------------------------------------------------------------
 
 pub fn main() -> u8 {
@@ -2139,6 +2569,15 @@ pub fn main() -> u8 {
         pty.PtySys,
         ui.WindowHost,
     } {
+        let early_args: Vec<str> = std.os.args()
+        let ei: u64 = 0u64
+        while ei < early_args.len() {
+            if early_args[ei] == "--render-markdown" && ei + 1u64 < early_args.len() {
+                print_markdown_file(early_args[ei + 1u64].clone())
+                return 0u8
+            }
+            ei += 1u64
+        }
         let platform: ui.terminal.HostPlatform = ui.terminal.HostPlatform.current()
         let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
         let win_w0: f32 = DEFAULT_COLS.to_f32() * defaults.cell_w + defaults.pad_x * 2.0
@@ -2195,6 +2634,7 @@ pub fn main() -> u8 {
             }
             ai += 1u64
         }
+        let self_bin: str = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "bloodterm".clone() }
         let procs: Vec<ProcSlot> = Vec.new<ProcSlot>()
         let app: App = App {
             tabs: Vec.new<Tab>(),
@@ -2235,7 +2675,14 @@ pub fn main() -> u8 {
             hold_on_exit: hold_arg,
             title_fallback: title_arg,
             settings_scroll: 0.0,
+            plugin_theme_names: Vec.new<str>(),
+            plugin_palettes: Vec.new<Palette>(),
+            plugin_bin_dirs: Vec.new<str>(),
+            shell_path: "",
+            self_bin,
         }
+        load_plugins(mut app)
+        app.setup_shell_path()
         load_prefs(mut app)
         if app.font_pt != FONT_PT {
             app.metrics = measure_metrics(sh, defaults, app.font_pt, reg_face)
@@ -2456,13 +2903,15 @@ pub fn main() -> u8 {
                                 if apply_font_pt(mut app, mut procs, sh, now_ev, FONT_PT) { dirty = true; save_prefs(app) }
                             } else if shity == 4u8 {
                                 app.capture_action = -1i64
-                                app.theme_id = if app.theme_id == 0u8 { THEME_COUNT - 1u8 } else { app.theme_id - 1u8 }
+                                let tc: u8 = theme_count(app)
+                                app.theme_id = if app.theme_id == 0u8 { tc - 1u8 } else { app.theme_id - 1u8 }
                                 app.apply_prefs()
                                 save_prefs(app)
                                 dirty = true
                             } else if shity == 5u8 {
                                 app.capture_action = -1i64
-                                app.theme_id = (app.theme_id + 1u8) % THEME_COUNT
+                                let tc: u8 = theme_count(app)
+                                app.theme_id = (app.theme_id + 1u8) % tc
                                 app.apply_prefs()
                                 save_prefs(app)
                                 dirty = true
