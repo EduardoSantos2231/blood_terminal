@@ -16,9 +16,9 @@ Terminal emulator nativo escrito em [Blood](https://github.com/anomalyco/blood),
 - Terminal sem padding externo: o conteúdo ocupa toda a área do painel.
 - Indicador visual do painel ativo em splits.
 - Suporte a linha de comando no padrão `xdg-terminal-exec`: `-e comando`, `--dir=`, `--title=`, `--app-id=`, `--hold`.
-- Configurações com persistência em `~/.config/bloodterm/settings`:
+- Configurações abertas como uma aba própria (com botão de fechar na barra de abas) e persistidas em `~/.config/bloodterm/settings`:
   - tamanho da fonte;
-  - temas: Dark, Light, Nord, Tokyo Night, Gruvbox e Catppuccin;
+  - temas: Dark, Light, Nord, Tokyo Night, Gruvbox e Catppuccin, aplicados imediatamente em toda a UI;
   - scrollback para novos painéis;
   - cursor piscando, copiar ao selecionar e permitir leitura do clipboard via OSC 52;
   - atalhos configuráveis para teclas e roda do mouse.

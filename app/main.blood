@@ -107,6 +107,7 @@ struct App {
     fullscreen: bool,
     wheel_accum: f32,
     settings_open: bool,
+    settings_tab_open: bool,
     theme_id: u8,
     copy_on_select: bool,
     cursor_blink: bool,
@@ -130,14 +131,78 @@ struct App {
 
 // ---- palette ----------------------------------------------------------------------------
 
-fn c_bar() -> ui.Color { ui.Color.from_rgb(0x161b22u32, 1.0) }
-fn c_tab_active() -> ui.Color { ui.Color.from_rgb(0x21262du32, 1.0) }
-fn c_tab_hover() -> ui.Color { ui.Color.from_rgb(0x1c2128u32, 1.0) }
-fn c_pane_bg() -> ui.Color { ui.Color.from_rgb(0x0f1116u32, 1.0) }
-fn c_text() -> ui.Color { ui.Color.from_rgb(0xe6edf3u32, 1.0) }
-fn c_muted() -> ui.Color { ui.Color.from_rgb(0x8b949eu32, 1.0) }
-fn c_accent() -> ui.Color { ui.Color.from_rgb(0x7aa2f7u32, 1.0) }
-fn c_divider() -> ui.Color { ui.Color.from_rgb(0x30363du32, 1.0) }
+fn c_bar(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0xeef1f5u32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0x272c36u32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0x16161eu32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0x1d2021u32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0x181825u32, 1.0) }
+    else { ui.Color.from_rgb(0x161b22u32, 1.0) }
+}
+
+fn c_tab_active(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0xffffffu32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0x3b4252u32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0x24283bu32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0x3c3836u32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0x313244u32, 1.0) }
+    else { ui.Color.from_rgb(0x21262du32, 1.0) }
+}
+
+fn c_tab_hover(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0xe6eaf0u32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0x343b48u32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0x1f2335u32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0x32302fu32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0x292a3cu32, 1.0) }
+    else { ui.Color.from_rgb(0x1c2128u32, 1.0) }
+}
+
+fn c_pane_bg(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0xfafbfdu32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0x2e3440u32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0x1a1b26u32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0x282828u32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0x1e1e2eu32, 1.0) }
+    else { ui.Color.from_rgb(0x0f1116u32, 1.0) }
+}
+
+fn c_text(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0x1f2328u32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0xd8dee9u32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0xc0caf5u32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0xebdbb2u32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0xcdd6f4u32, 1.0) }
+    else { ui.Color.from_rgb(0xe6edf3u32, 1.0) }
+}
+
+fn c_muted(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0x6e7781u32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0x8f9bb0u32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0x7f8ab8u32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0xa89984u32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0x9399b2u32, 1.0) }
+    else { ui.Color.from_rgb(0x8b949eu32, 1.0) }
+}
+
+fn c_accent(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0x2f6febu32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0x88c0d0u32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0x7aa2f7u32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0xfe8019u32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0x89b4fau32, 1.0) }
+    else { ui.Color.from_rgb(0x7aa2f7u32, 1.0) }
+}
+
+fn c_divider(app: App) -> ui.Color {
+    if app.theme_id == 1u8 { ui.Color.from_rgb(0xd0d7deu32, 1.0) }
+    else if app.theme_id == 2u8 { ui.Color.from_rgb(0x434c5eu32, 1.0) }
+    else if app.theme_id == 3u8 { ui.Color.from_rgb(0x3b4261u32, 1.0) }
+    else if app.theme_id == 4u8 { ui.Color.from_rgb(0x504945u32, 1.0) }
+    else if app.theme_id == 5u8 { ui.Color.from_rgb(0x45475au32, 1.0) }
+    else { ui.Color.from_rgb(0x30363du32, 1.0) }
+}
+
 fn c_bell() -> ui.Color { ui.Color.from_rgb(0xf9c74fu32, 1.0) }
 fn c_danger() -> ui.Color { ui.Color.from_rgb(0xf7768eu32, 1.0) }
 
@@ -413,6 +478,20 @@ fn match_shortcut_plain(app: App, code: i32, flags: u8) -> i64 {
     -1i64
 }
 
+fn toggle_settings_tab(mut app: App) {
+    if !app.settings_tab_open {
+        app.settings_tab_open = true
+        app.settings_open = true
+        app.settings_scroll = 0.0
+    } else if !app.settings_open {
+        app.settings_open = true
+    } else {
+        app.settings_tab_open = false
+        app.settings_open = false
+    }
+    app.capture_action = -1i64
+}
+
 /// Returns `(handled, quit)`.
 fn run_action(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64, act: i64) -> (bool, bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process } {
     if act == 0i64 {
@@ -452,9 +531,7 @@ fn run_action(mut app: App, mut procs: Vec<ProcSlot>, sh: ui.Window, now: u64, a
         toggle_fullscreen(mut app, sh)
         (true, false)
     } else if act == 7i64 {
-        app.settings_open = !app.settings_open
-        app.capture_action = -1i64
-        if app.settings_open { app.settings_scroll = 0.0 }
+        toggle_settings_tab(mut app)
         (true, false)
     } else if act >= 8i64 && act <= 11i64 {
         if app.active_tab < app.tabs.len() {
@@ -622,8 +699,12 @@ fn icon_font(app: App) -> f32 {
     if s < 17.0 { 17.0 } else { s }
 }
 
+fn tab_count(app: App) -> u64 {
+    if app.settings_tab_open { app.tabs.len() + 1u64 } else { app.tabs.len() }
+}
+
 fn tab_width(app: App) -> f32 {
-    let n = app.tabs.len()
+    let n = tab_count(app)
     let reserve = BAR_LEFT + BAR_RIGHT + 6.0 * ctrl_w(app) + 5.0 * CTRL_GAP + 8.0
     let avail = app.win_w - reserve
     if n == 0u64 || avail <= 8.0 { return TAB_MIN_W }
@@ -654,7 +735,7 @@ fn hit_chrome(app: App, px: f32, py: f32) -> ChromeHit {
         }
         return ChromeHit { kind: 0u8, tab: 0u64 }
     }
-    let n = app.tabs.len()
+    let n = tab_count(app)
     let tw = tab_width(app)
     if n > 0u64 && px >= BAR_LEFT {
         let i = ((px - BAR_LEFT) / (tw + TAB_GAP)).to_i64()
@@ -663,8 +744,13 @@ fn hit_chrome(app: App, px: f32, py: f32) -> ChromeHit {
             let x = tab_x(app, ti)
             if px >= x && px < x + tw {
                 let close_w = 6.0 + app.font_pt * 0.35 + icon_font(app) * 1.1 + app.font_pt * 0.35
-                if px >= x + tw - close_w { return ChromeHit { kind: 2u8, tab: ti } }
-                return ChromeHit { kind: 1u8, tab: ti }
+                if ti < app.tabs.len() {
+                    if px >= x + tw - close_w { return ChromeHit { kind: 2u8, tab: ti } }
+                    return ChromeHit { kind: 1u8, tab: ti }
+                } else if app.settings_tab_open {
+                    if px >= x + tw - close_w { return ChromeHit { kind: 10u8, tab: ti } }
+                    return ChromeHit { kind: 9u8, tab: ti }
+                }
             }
         }
     }
@@ -1495,7 +1581,7 @@ fn draw_node(app: App, node_id: u64, bw: f32, bh: f32, mut v: ui.View<u8>) {
                 let bell_here: bool = app.bell_active && active
                 let show_border: bool = bell_here || (active && multi)
                 let pst: ui.StyleId = if show_border {
-                    let bc: ui.Color = if bell_here { c_bell() } else { c_accent() }
+                    let bc: ui.Color = if bell_here { c_bell() } else { c_accent(app) }
                     v.style(ui.Style { border_w: 1.0, border: .Some(bc) })
                 } else {
                     v.style(ui.Style {})
@@ -1515,7 +1601,7 @@ fn draw_node(app: App, node_id: u64, bw: f32, bh: f32, mut v: ui.View<u8>) {
                     v.col_at("cell", node_id * 4u64, ui.Box { w: .Fixed { pt: w1 }, h: .Fill }, { mut v =>
                         draw_node(app, first, w1, bh, mut v)
                     })
-                    let dst = v.style(ui.Style { bg: .Some(c_divider()) })
+                    let dst = v.style(ui.Style { bg: .Some(c_divider(app)) })
                     v.rect("div", ui.Box { w: .Fixed { pt: DIV_W }, h: .Fill, style: dst })
                     v.col_at("cell", node_id * 4u64 + 1u64, ui.Box { w: .Fixed { pt: w2 }, h: .Fill }, { mut v =>
                         draw_node(app, second, w2, bh, mut v)
@@ -1530,7 +1616,7 @@ fn draw_node(app: App, node_id: u64, bw: f32, bh: f32, mut v: ui.View<u8>) {
                     v.row_at("cell", node_id * 4u64, ui.Box { w: .Fill, h: .Fixed { pt: h1 } }, { mut v =>
                         draw_node(app, first, bw, h1, mut v)
                     })
-                    let dst = v.style(ui.Style { bg: .Some(c_divider()) })
+                    let dst = v.style(ui.Style { bg: .Some(c_divider(app)) })
                     v.rect("div", ui.Box { w: .Fill, h: .Fixed { pt: DIV_W }, style: dst })
                     v.row_at("cell", node_id * 4u64 + 1u64, ui.Box { w: .Fill, h: .Fixed { pt: h2 } }, { mut v =>
                         draw_node(app, second, bw, h2, mut v)
@@ -1543,19 +1629,19 @@ fn draw_node(app: App, node_id: u64, bw: f32, bh: f32, mut v: ui.View<u8>) {
 }
 
 fn draw_icon_btn(mut v: ui.View<u8>, key: str, icon: str, hover: bool, app: App) {
-    let bg = if hover { c_tab_hover() } else { c_bar() }
+    let bg = if hover { c_tab_hover(app) } else { c_bar(app) }
     let st = v.style(ui.Style { bg: .Some(bg) })
     let ip = icon_font(app)
     let bh = bar_h(app)
     let cw = ctrl_w(app)
     v.col(key, ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: bh }, style: st, align: .Center, justify: .Center }, { mut v =>
-        let ist = v.style(ui.Style { color: .Some(if hover { c_text() } else { c_muted() }), font: ui.Font.aligned(ip, app.reg_face, .Center) })
+        let ist = v.style(ui.Style { color: .Some(if hover { c_text(app) } else { c_muted(app) }), font: ui.Font.aligned(ip, app.reg_face, .Center) })
         v.text_box("ic", icon, .Fixed { pt: ip * 1.2 }, .Hug, ist)
     })
 }
 
 fn draw_chrome(app: App, mut v: ui.View<u8>) {
-    let bar_st = v.style(ui.Style { bg: .Some(c_bar()) })
+    let bar_st = v.style(ui.Style { bg: .Some(c_bar(app)) })
     let bh = bar_h(app)
     let tw = tab_width(app)
     let n = app.tabs.len()
@@ -1569,19 +1655,41 @@ fn draw_chrome(app: App, mut v: ui.View<u8>) {
             let active = i == app.active_tab
             let x0 = tab_x(app, i)
             let hover = app.ptr_y >= 0.0 && app.ptr_y < bh && app.ptr_x >= x0 && app.ptr_x < x0 + tw
-            let bg = if active { c_tab_active() } else if hover { c_tab_hover() } else { c_bar() }
+            let bg = if active { c_tab_active(app) } else if hover { c_tab_hover(app) } else { c_bar(app) }
             let st = v.style(ui.Style { bg: .Some(bg) })
             let pad_x = 6.0 + tf * 0.35
             v.row_ix(i, ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: bh }, style: st, gap: tf * 0.35, align: .Center, pad: ui.Insets.xy(pad_x, 0.0) }, { mut v =>
-                let ist = v.style(ui.Style { color: .Some(if active { c_accent() } else { c_muted() }), font: ui.Font.aligned(tf * 1.15, app.reg_face, .Left) })
+                let ist = v.style(ui.Style { color: .Some(if active { c_accent(app) } else { c_muted(app) }), font: ui.Font.aligned(tf * 1.15, app.reg_face, .Left) })
                 v.text_box("tab_ic", "\u{f120}", .Fixed { pt: tf * 1.55 }, .Hug, ist)
                 let raw = tab_label(app, i)
                 let room = tw - pad_x * 2.0 - tf * 1.55 - tf * 1.5 - tf * 0.8
                 let cols: u64 = if room > adv { (room / adv).to_u64() } else { 2u64 }
                 let shown = ui.tokens.fit(raw, cols, .Right)
-                let txst = v.style(ui.Style { color: .Some(if active { c_text() } else { c_muted() }), font: ui.Font.aligned(tf, app.reg_face, .Left), text_trim: .Cap })
+                let txst = v.style(ui.Style { color: .Some(if active { c_text(app) } else { c_muted(app) }), font: ui.Font.aligned(tf, app.reg_face, .Left), text_trim: .Cap })
                 v.text_box("tab_title", shown, .Fill, .Hug, txst)
-                let clst = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font.aligned(ip * 0.95, app.reg_face, .Left) })
+                let clst = v.style(ui.Style { color: .Some(c_muted(app)), font: ui.Font.aligned(ip * 0.95, app.reg_face, .Left) })
+                v.text_box("tab_close", "\u{f00d}", .Fixed { pt: ip * 1.1 }, .Hug, clst)
+            })
+            v.spacer("tab_gap", .Fixed { pt: TAB_GAP }, .Fixed { pt: 1.0 })
+        }
+        if app.settings_tab_open {
+            let i = app.tabs.len()
+            let active = app.settings_open
+            let x0 = tab_x(app, i)
+            let hover = app.ptr_y >= 0.0 && app.ptr_y < bh && app.ptr_x >= x0 && app.ptr_x < x0 + tw
+            let bg = if active { c_tab_active(app) } else if hover { c_tab_hover(app) } else { c_bar(app) }
+            let st = v.style(ui.Style { bg: .Some(bg) })
+            let pad_x = 6.0 + tf * 0.35
+            v.row_ix(i, ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: bh }, style: st, gap: tf * 0.35, align: .Center, pad: ui.Insets.xy(pad_x, 0.0) }, { mut v =>
+                let ist = v.style(ui.Style { color: .Some(if active { c_accent(app) } else { c_muted(app) }), font: ui.Font.aligned(tf * 1.15, app.reg_face, .Left) })
+                v.text_box("tab_ic", "\u{f013}", .Fixed { pt: tf * 1.55 }, .Hug, ist)
+                let raw: str = "Configurações".clone()
+                let room = tw - pad_x * 2.0 - tf * 1.55 - tf * 1.5 - tf * 0.8
+                let cols: u64 = if room > adv { (room / adv).to_u64() } else { 2u64 }
+                let shown = ui.tokens.fit(raw, cols, .Right)
+                let txst = v.style(ui.Style { color: .Some(if active { c_text(app) } else { c_muted(app) }), font: ui.Font.aligned(tf, app.reg_face, .Left), text_trim: .Cap })
+                v.text_box("tab_title", shown, .Fill, .Hug, txst)
+                let clst = v.style(ui.Style { color: .Some(c_muted(app)), font: ui.Font.aligned(ip * 0.95, app.reg_face, .Left) })
                 v.text_box("tab_close", "\u{f00d}", .Fixed { pt: ip * 1.1 }, .Hug, clst)
             })
             v.spacer("tab_gap", .Fixed { pt: TAB_GAP }, .Fixed { pt: 1.0 })
@@ -1631,6 +1739,17 @@ fn set_btn_w(app: App) -> f32 {
 fn set_val_w(app: App) -> f32 {
     let w = set_row_h(app) * 2.6
     if w < 86.0 { 86.0 } else { w }
+}
+
+fn theme_val_w(app: App) -> f32 {
+    let f: f32 = set_font(app)
+    let need: f32 = f * 0.95 * 0.65 * 13.0 + 24.0 * (f / FONT_PT)
+    let base: f32 = set_val_w(app)
+    if need > base { need } else { base }
+}
+
+fn set_theme_left_x(app: App) -> f32 {
+    set_right_x(app) - set_btn_w(app) - 8.0 - theme_val_w(app) - 8.0 - set_btn_w(app)
 }
 
 fn set_sc_w(app: App) -> f32 {
@@ -1688,8 +1807,11 @@ fn settings_hit(app: App, px: f32, py: f32) -> u8 {
         if px >= vx && px < vx + vw { return 3u8 }
         if px >= rx && px < rx + bw { return 2u8 }
     } else if r == 2u64 {
-        if px >= lx && px < lx + bw { return 4u8 }
-        if px >= vx && px < vx + vw { return 5u8 }
+        let tlx: f32 = set_theme_left_x(app)
+        let tvx: f32 = tlx + bw + 8.0
+        let tvw: f32 = theme_val_w(app)
+        if px >= tlx && px < tlx + bw { return 4u8 }
+        if px >= tvx && px < tvx + tvw { return 5u8 }
         if px >= rx && px < rx + bw { return 5u8 }
     } else if r == 3u64 {
         if px >= lx && px < lx + bw { return 6u8 }
@@ -1712,10 +1834,10 @@ fn settings_hit(app: App, px: f32, py: f32) -> u8 {
 
 fn draw_set_btn(mut v: ui.View<u8>, key: str, label: str, w: f32, active: bool, app: App) {
     let bh = set_row_h(app) - 8.0
-    let bg = if active { c_accent() } else { c_tab_active() }
+    let bg = if active { c_accent(app) } else { c_tab_active(app) }
     let st = v.style(ui.Style { bg: .Some(bg), clip_children: true })
     v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: bh }, style: st, align: .Center, justify: .Center }, { mut v =>
-        let tst = v.style(ui.Style { color: .Some(if active { c_pane_bg() } else { c_text() }), font: ui.Font.aligned(set_font(app) * 0.9, app.reg_face, .Center) })
+        let tst = v.style(ui.Style { color: .Some(if active { c_pane_bg(app) } else { c_text(app) }), font: ui.Font.aligned(set_font(app) * 0.9, app.reg_face, .Center) })
         v.text_box("t", label, .Fill, .Hug, tst)
     })
 }
@@ -1723,14 +1845,14 @@ fn draw_set_btn(mut v: ui.View<u8>, key: str, label: str, w: f32, active: bool, 
 fn draw_set_row(mut v: ui.View<u8>, key: str, label: str, app: App, body: |mut ui.View<u8>| -> ()) {
     let rh = set_row_h(app)
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center, gap: 8.0 }, { mut v =>
-        let lst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(set_font(app), app.reg_face, .Left) })
+        let lst = v.style(ui.Style { color: .Some(c_text(app)), font: ui.Font.aligned(set_font(app), app.reg_face, .Left) })
         v.text_box("label", label, .Fill, .Hug, lst)
         body(mut v)
     })
 }
 
 fn draw_settings(app: App, mut v: ui.View<u8>) {
-    let root_st = v.style(ui.Style { bg: .Some(c_pane_bg()), clip_children: true })
+    let root_st = v.style(ui.Style { bg: .Some(c_pane_bg(app)), clip_children: true })
     v.col("settings", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
         v.spacer("s_top", .Fixed { pt: 1.0 }, .Fixed { pt: 16.0 })
         v.row("s_center", ui.Box { w: .Fill, h: .Fill }, { mut v =>
@@ -1746,30 +1868,42 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
                 for ri in first..settings_total_rows() {
                     if ri == 0u64 {
                         v.row("s_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center, gap: 8.0 }, { mut v =>
-                            let hst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 1.15, app.reg_face, .Left) })
+                            let hst = v.style(ui.Style { color: .Some(c_accent(app)), font: ui.Font.aligned(sf * 1.15, app.reg_face, .Left) })
                             v.text_box("title", "Configurações", .Fill, .Hug, hst)
                             let hint_txt: str = if app.capture_action >= 0i64 { "Pressione tecla/roda" } else if settings_max_scroll(app) > 0.0 { "Esc fecha · roda rola" } else { "Esc fecha" }
-                            let hint_st = v.style(ui.Style { color: .Some(if app.capture_action >= 0i64 { c_accent() } else { c_muted() }), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Right) })
+                            let hint_st = v.style(ui.Style { color: .Some(if app.capture_action >= 0i64 { c_accent(app) } else { c_muted(app) }), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Right) })
                             v.text_box("hint", hint_txt, .Fixed { pt: set_sc_w(app) }, .Hug, hint_st)
                         })
                     } else if ri == 1u64 {
                         draw_set_row(mut v, "s_font", "Tamanho da fonte", app, { mut v =>
                             draw_set_btn(mut v, "s_fminus", "-", set_btn_w(app), false, app)
-                            let val_st = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
+                            let val_st = v.style(ui.Style { color: .Some(c_text(app)), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
                             v.text_box("s_fval", "${app.font_pt.to_i32()} pt", .Fixed { pt: set_val_w(app) }, .Hug, val_st)
                             draw_set_btn(mut v, "s_fplus", "+", set_btn_w(app), false, app)
                         })
                     } else if ri == 2u64 {
                         draw_set_row(mut v, "s_theme", "Tema", app, { mut v =>
                             draw_set_btn(mut v, "s_tprev", "<", set_btn_w(app), false, app)
-                            let val_st = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
-                            v.text_box("s_tval", theme_name(app.theme_id), .Fixed { pt: set_val_w(app) }, .Hug, val_st)
+                            let vst = v.style(ui.Style {
+                                bg: .Some(c_bar(app)),
+                                border_w: 1.0,
+                                border: .Some(c_accent(app)),
+                                radius: 4.0 * (sf / FONT_PT),
+                            })
+                            v.col("s_tview", ui.Box {
+                                w: .Fixed { pt: theme_val_w(app) },
+                                h: .Fixed { pt: set_row_h(app) - 8.0 },
+                                style: vst, align: .Center, justify: .Center,
+                            }, { mut v =>
+                                let val_st = v.style(ui.Style { color: .Some(c_accent(app)), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
+                                v.text_box("s_tval", theme_name(app.theme_id), .Fill, .Hug, val_st)
+                            })
                             draw_set_btn(mut v, "s_tnext", ">", set_btn_w(app), false, app)
                         })
                     } else if ri == 3u64 {
                         draw_set_row(mut v, "s_sb", "Scrollback (novos painéis)", app, { mut v =>
                             draw_set_btn(mut v, "s_sbprev", "<", set_btn_w(app), false, app)
-                            let val_st = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
+                            let val_st = v.style(ui.Style { color: .Some(c_text(app)), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Center) })
                             v.text_box("s_sbval", "${app.scrollback_lines}", .Fixed { pt: set_val_w(app) }, .Hug, val_st)
                             draw_set_btn(mut v, "s_sbnext", ">", set_btn_w(app), false, app)
                         })
@@ -1790,7 +1924,7 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
                         })
                     } else if ri == 7u64 {
                         v.row("s_sc_head", ui.Box { w: .Fill, h: .Fixed { pt: rh }, align: .Center }, { mut v =>
-                            let shst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf, app.reg_face, .Left) })
+                            let shst = v.style(ui.Style { color: .Some(c_accent(app)), font: ui.Font.aligned(sf, app.reg_face, .Left) })
                             v.text_box("s_sc_title", "Atalhos (clique para alterar)", .Fill, .Hug, shst)
                         })
                     } else {
@@ -1804,7 +1938,7 @@ fn draw_settings(app: App, mut v: ui.View<u8>) {
                         }
                     }
                 }
-                let note_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Left) })
+                let note_st = v.style(ui.Style { color: .Some(c_muted(app)), font: ui.Font.aligned(sf * 0.85, app.reg_face, .Left) })
                 v.text_box("s_note", "Clique no atalho e pressione tecla/roda · Esc cancela · Ctrl+=/-/0 fixos", .Fill, .Hug, note_st)
                 v.spacer("s_end", .Fixed { pt: 1.0 }, .Fixed { pt: 16.0 })
             })
@@ -1828,9 +1962,9 @@ fn draw_toast(app: App, mut v: ui.View<u8>) {
         v.row("toast_row", ui.Box { w: .Fill, h: .Hug }, { mut v =>
             v.spacer("toast_left", .Fill, .Fixed { pt: 1.0 })
             let st = v.style(ui.Style {
-                bg: .Some(c_tab_active()),
+                bg: .Some(c_tab_active(app)),
                 border_w: 1.0,
-                border: .Some(c_accent()),
+                border: .Some(c_accent(app)),
                 radius: 4.0 * sc,
                 pad: ui.Insets.xy(12.0 * sc, 9.0 * sc),
                 shadow_blur: 12.0 * sc,
@@ -1839,11 +1973,11 @@ fn draw_toast(app: App, mut v: ui.View<u8>) {
             })
             v.col("toast_card", ui.Box { style: st, w: .Fixed { pt: card_w }, h: .Hug, gap: 4.0 * sc }, { mut v =>
                 if app.toast_title.len() > 0u64 {
-                    let tst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Left) })
+                    let tst = v.style(ui.Style { color: .Some(c_accent(app)), font: ui.Font.aligned(sf * 0.95, app.reg_face, .Left) })
                     v.text_box("toast_title", app.toast_title, .Fill, .Hug, tst)
                 }
                 if app.toast_body.len() > 0u64 {
-                    let bst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(sf * 0.9, app.reg_face, .Left) })
+                    let bst = v.style(ui.Style { color: .Some(c_text(app)), font: ui.Font.aligned(sf * 0.9, app.reg_face, .Left) })
                     v.text_box("toast_body", app.toast_body, .Fill, .Hug, bst)
                 }
             })
@@ -1909,10 +2043,10 @@ fn confirm_msg(kind: u8) -> str {
 }
 
 fn draw_modal_btn(mut v: ui.View<u8>, key: str, label: str, w: f32, primary: bool, app: App) {
-    let bg: ui.Color = if primary { c_danger() } else { c_tab_hover() }
+    let bg: ui.Color = if primary { c_danger() } else { c_tab_hover(app) }
     let st = v.style(ui.Style { bg: .Some(bg), radius: 4.0 * confirm_scale(app) })
     v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: confirm_btn_h(app) }, style: st, align: .Center, justify: .Center }, { mut v =>
-        let tst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(app.font_pt * 0.95, app.reg_face, .Center) })
+        let tst = v.style(ui.Style { color: .Some(c_text(app)), font: ui.Font.aligned(app.font_pt * 0.95, app.reg_face, .Center) })
         v.text_box("t", label, .Fill, .Hug, tst)
     })
 }
@@ -1926,9 +2060,9 @@ fn draw_confirm(app: App, mut v: ui.View<u8>) {
             v.row("confirm_row", ui.Box { w: .Fill, h: .Fixed { pt: confirm_h(app) } }, { mut v =>
                 v.spacer("confirm_left", .Fixed { pt: confirm_x(app) }, .Fixed { pt: 1.0 })
                 let card = v.style(ui.Style {
-                    bg: .Some(c_tab_active()),
+                    bg: .Some(c_tab_active(app)),
                     border_w: 1.0,
-                    border: .Some(c_accent()),
+                    border: .Some(c_accent(app)),
                     radius: 8.0 * confirm_scale(app),
                     pad: ui.Insets.all(confirm_pad(app)),
                     shadow_blur: 20.0,
@@ -1936,9 +2070,9 @@ fn draw_confirm(app: App, mut v: ui.View<u8>) {
                     shadow_alpha: 0.5,
                 })
                 v.col("confirm_card", ui.Box { w: .Fixed { pt: confirm_w(app) }, h: .Fixed { pt: confirm_h(app) }, style: card, gap: 8.0 * confirm_scale(app) }, { mut v =>
-                    let tst = v.style(ui.Style { color: .Some(c_accent()), font: ui.Font.aligned(app.font_pt * 1.15, app.reg_face, .Left) })
+                    let tst = v.style(ui.Style { color: .Some(c_accent(app)), font: ui.Font.aligned(app.font_pt * 1.15, app.reg_face, .Left) })
                     v.text_box("confirm_title", confirm_title(app.confirm_kind), .Fill, .Hug, tst)
-                    let mst = v.style(ui.Style { color: .Some(c_text()), font: ui.Font.aligned(app.font_pt * 0.95, app.reg_face, .Left) })
+                    let mst = v.style(ui.Style { color: .Some(c_text(app)), font: ui.Font.aligned(app.font_pt * 0.95, app.reg_face, .Left) })
                     v.text_box("confirm_msg", confirm_msg(app.confirm_kind), .Fill, .Hug, mst)
                     v.spacer("confirm_fill", .Fixed { pt: 1.0 }, .Fill)
                     v.row("confirm_btns", ui.Box { w: .Fill, h: .Fixed { pt: confirm_btn_h(app) }, gap: confirm_gap(app) }, { mut v =>
@@ -1954,10 +2088,10 @@ fn draw_confirm(app: App, mut v: ui.View<u8>) {
 }
 
 fn draw(app: App, mut v: ui.View<u8>) {
-    let root_st = v.style(ui.Style { bg: .Some(c_pane_bg()), clip_children: true })
+    let root_st = v.style(ui.Style { bg: .Some(c_pane_bg(app)), clip_children: true })
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_st }, { mut v =>
         draw_chrome(app, mut v)
-        v.col("content", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(c_pane_bg()), clip_children: true }) }, { mut v =>
+        v.col("content", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(c_pane_bg(app)), clip_children: true }) }, { mut v =>
             v.stack("content_stack", ui.Box.fill(), { mut v =>
                 if app.settings_open {
                     draw_settings(app, mut v)
@@ -2072,6 +2206,7 @@ pub fn main() -> u8 {
             fullscreen: false,
             wheel_accum: 0.0,
             settings_open: false,
+            settings_tab_open: false,
             theme_id: 0u8,
             copy_on_select: false,
             cursor_blink: true,
@@ -2234,6 +2369,8 @@ pub fn main() -> u8 {
                             if hit.kind == 1u8 {
                                 if hit.tab < app.tabs.len() {
                                     app.active_tab = hit.tab
+                                    app.settings_open = false
+                                    app.capture_action = -1i64
                                     drag_tab = hit.tab.to_i64()
                                     let _ = sync_active(mut app, mut procs, sh, now_ev)
                                     dirty = true
@@ -2257,9 +2394,16 @@ pub fn main() -> u8 {
                                 let _ = app.new_tab(mut procs, sh, now_ev)
                                 dirty = true
                             } else if hit.kind == 6u8 {
-                                app.settings_open = !app.settings_open
+                                toggle_settings_tab(mut app)
+                                dirty = true
+                            } else if hit.kind == 9u8 {
+                                app.settings_open = true
                                 app.capture_action = -1i64
-                                if app.settings_open { app.settings_scroll = 0.0 }
+                                dirty = true
+                            } else if hit.kind == 10u8 {
+                                app.settings_open = false
+                                app.settings_tab_open = false
+                                app.capture_action = -1i64
                                 dirty = true
                             } else if hit.kind == 7u8 {
                                 toggle_fullscreen(mut app, sh)
@@ -2550,6 +2694,7 @@ pub fn main() -> u8 {
                         consumed = true
                     } else if app.settings_open && raw == ui.engine.HOST_KEY_ESCAPE {
                         app.settings_open = false
+                        app.settings_tab_open = false
                         app.capture_action = -1i64
                         dirty = true
                         consumed = true

@@ -80,6 +80,7 @@ test "settings hit regions and theme names" {
         fullscreen: false,
         wheel_accum: 0.0,
         settings_open: true,
+        settings_tab_open: false,
         theme_id: 0u8,
         copy_on_select: false,
         cursor_blink: true,
@@ -119,7 +120,8 @@ test "settings hit regions and theme names" {
     assert settings_hit(app, lx, y1) == 1u8
     assert settings_hit(app, vx, y1) == 3u8
     assert settings_hit(app, rx, y1) == 2u8
-    assert settings_hit(app, lx, y2) == 4u8
+    let tlx = set_theme_left_x(app) + set_btn_w(app) * 0.5
+    assert settings_hit(app, tlx, y2) == 4u8
     assert settings_hit(app, rx, y2) == 5u8
     assert settings_hit(app, lx, y3) == 6u8
     assert settings_hit(app, rx, y3) == 7u8
@@ -154,6 +156,7 @@ test "scrollback presets and confirm hit regions" {
         fullscreen: false,
         wheel_accum: 0.0,
         settings_open: false,
+        settings_tab_open: false,
         theme_id: 0u8,
         copy_on_select: false,
         cursor_blink: true,
